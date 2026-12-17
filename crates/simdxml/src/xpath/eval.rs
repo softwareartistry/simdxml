@@ -927,6 +927,13 @@ fn apply_predicate<'a>(
 
         // Location path as boolean: [@attr] means "has attribute"
         XPathExpr::LocationPath(_) => {
+            // A lone `@name`: look for the attribute in the tag, the name worked out once.
+            if let Some(name) = single_attribute_name(pred) {
+                return Ok(nodes.iter().copied().filter(|&n| match n {
+                    XPathNode::Element(idx) => index.get_attribute(idx, &name).is_some(),
+                    _ => false,
+                }).collect());
+            }
             let mut result = Vec::new();
             for &node in nodes {
                 let sub_nodes = evaluate_in_context(index, node, pred)?;

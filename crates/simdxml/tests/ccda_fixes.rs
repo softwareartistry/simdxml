@@ -277,3 +277,15 @@ fn descendant_predicates_with_and_without_positions() {
     // several context nodes whose scans overlap
     assert_eq!(values(xml, "//*//c[@a]/@a").unwrap(), ["1", "2", "3"]);
 }
+
+// --- [@name] tests the tag for the attribute; xmlns declarations are namespace nodes, not attributes.
+
+#[test]
+fn attribute_existence_predicates() {
+    let xml = r#"<r xmlns:x="urn:x"><a code="1"/><b x:type="T"/><c/><d xmlns="urn:d"/></r>"#;
+    assert_eq!(one(xml, "count(//*[@code])"), "1");
+    assert_eq!(one(xml, "count(//*[@x:type])"), "1");
+    assert_eq!(one(xml, "count(//*[@nope])"), "0");
+    assert_eq!(one(xml, "count(//*[@xmlns])"), "0");
+    assert_eq!(one(xml, "count(//*[not(@code)])"), "4");
+}
