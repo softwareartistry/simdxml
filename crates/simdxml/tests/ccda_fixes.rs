@@ -30,6 +30,33 @@ fn one(xml: &str, xpath: &str) -> String {
     v.into_iter().next().unwrap()
 }
 
+// --- Entity and character references in attribute values are decoded wherever XPath reads them.
+
+const AMP: &str = r#"<r><v displayName="Rash &amp; hives" note="a&#10;b&#9;c &quot;q&quot; &lt;x&gt;"/></r>"#;
+
+#[test]
+fn attribute_value_is_decoded_in_results() {
+    assert_eq!(values(AMP, "/r/v/@displayName").unwrap(), ["Rash & hives"]);
+    assert_eq!(one(AMP, "string(/r/v/@note)"), "a\nb\tc \"q\" <x>");
+}
+
+#[test]
+fn attribute_value_is_decoded_in_predicates() {
+    // the fused descendant scan, the per-step predicate, and the expression evaluator
+    assert_eq!(one(AMP, "count(//v[@displayName='Rash & hives'])"), "1");
+    assert_eq!(one(AMP, "count(/r/v[@displayName='Rash & hives'])"), "1");
+    assert_eq!(one(AMP, "count(//v[contains(@displayName, '& h')])"), "1");
+    assert_eq!(one(AMP, "/r/v/@displayName = 'Rash & hives'"), "true");
+}
+
+#[test]
+fn attribute_value_accessor_borrows_when_nothing_to_decode() {
+    let index = simdxml::parse(br#"<r a="plain" b="x &amp; y"/>"#).unwrap();
+    assert!(matches!(index.attribute_value(0, "a"), Some(std::borrow::Cow::Borrowed("plain"))));
+    assert_eq!(index.attribute_value(0, "b").as_deref(), Some("x & y"));
+    assert_eq!(index.attribute_value(0, "c"), None);
+}
+
 // --- A call to a function XPath 1.0 does not define is an error when the expression is parsed.
 
 #[test]

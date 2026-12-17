@@ -582,7 +582,7 @@ fn eval_fused_descendant_child_with_preds(
                 for j in iter {
                     // Fused attribute predicate: check inline during scan
                     if let Some((attr, val, _pred_idx)) = &inline_attr_pred {
-                        if index.get_attribute(j, attr) != Some(val) {
+                        if index.attribute_value(j, attr).as_deref() != Some(val.as_str()) {
                             continue;
                         }
                     }
@@ -929,8 +929,8 @@ fn eval_predicate_value(
                     if let NodeTest::Name(attr_name) = &path.steps[0].node_test {
                         // Exclude xmlns declarations — they're namespace nodes
                         if attr_name != "xmlns" && !attr_name.starts_with("xmlns:") {
-                            if let Some(val) = index.get_attribute(idx, attr_name) {
-                                return Ok(XPathValue::String(val.to_string()));
+                            if let Some(val) = index.attribute_value(idx, attr_name) {
+                                return Ok(XPathValue::String(val.into_owned()));
                             }
                         }
                     }
@@ -1457,7 +1457,8 @@ fn compare_values(left: &XPathValue, op: &BinaryOp, right: &XPathValue) -> bool 
 }
 
 /// A node's string-value (XPath 1.0 section 5): an element's text with its descendants', a text
-/// node's text, an attribute's value. What `string()` returns and what comparisons compare.
+/// node's text, an attribute's value, references decoded in each. What `string()` returns and
+/// what comparisons compare.
 pub fn node_string_value(index: &XmlIndex, node: XPathNode) -> String {
     match node {
         XPathNode::Element(idx) if idx == DOC_ROOT => {
@@ -1511,8 +1512,8 @@ pub fn node_string_value(index: &XmlIndex, node: XPathNode) -> String {
             // Find the attribute by matching the name hash against all attrs on this tag
             for attr_name in index.get_all_attribute_names(tag_idx) {
                 if attr_name_hash(attr_name) == name_hash {
-                    if let Some(val) = index.get_attribute(tag_idx, attr_name) {
-                        return val.to_string();
+                    if let Some(val) = index.attribute_value(tag_idx, attr_name) {
+                        return val.into_owned();
                     }
                 }
             }

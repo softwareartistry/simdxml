@@ -107,7 +107,7 @@ fn node_text_content(index: &XmlIndex, node: XPathNode) -> String {
             let names = index.get_all_attribute_names(tag_idx);
             for name in names {
                 if super::eval::attr_name_hash(name) == hash {
-                    return index.get_attribute(tag_idx, name).unwrap_or("").to_string();
+                    return index.attribute_value(tag_idx, name).map(|v| v.into_owned()).unwrap_or_default();
                 }
             }
             String::new()

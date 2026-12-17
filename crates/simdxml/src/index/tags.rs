@@ -4,6 +4,14 @@
 use crate::index::XmlIndex;
 
 impl<'a> XmlIndex<'a> {
+    /// An attribute's value as XPath sees it: [`get_attribute`](Self::get_attribute)'s raw text with
+    /// its entity and character references replaced (`&amp;` → `&`, `&#10;` → a line feed).
+    /// Borrowed, with no allocation, when the value holds no `&`.
+    #[inline]
+    pub fn attribute_value(&self, tag_idx: usize, attr_name: &str) -> Option<std::borrow::Cow<'a, str>> {
+        self.get_attribute(tag_idx, attr_name).map(Self::decode_entities)
+    }
+
     /// Extract an attribute value from a tag by attribute name.
     /// Zero-allocation: searches raw bytes directly with memchr.
     #[inline]
