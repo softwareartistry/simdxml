@@ -1209,18 +1209,18 @@ fn eval_function(
         }
         "contains" => {
             if args.len() >= 2 {
-                let haystack = eval_predicate_value(index, node, &args[0], position, size)?.as_string();
-                let needle = eval_predicate_value(index, node, &args[1], position, size)?.as_string();
-                Ok(XPathValue::Boolean(haystack.contains(&needle)))
+                let haystack = string_arg(index, node, &args[0], position, size)?;
+                let needle = string_arg(index, node, &args[1], position, size)?;
+                Ok(XPathValue::Boolean(haystack.contains(&*needle)))
             } else {
                 Ok(XPathValue::Boolean(false))
             }
         }
         "starts-with" => {
             if args.len() >= 2 {
-                let haystack = eval_predicate_value(index, node, &args[0], position, size)?.as_string();
-                let prefix = eval_predicate_value(index, node, &args[1], position, size)?.as_string();
-                Ok(XPathValue::Boolean(haystack.starts_with(&prefix)))
+                let haystack = string_arg(index, node, &args[0], position, size)?;
+                let prefix = string_arg(index, node, &args[1], position, size)?;
+                Ok(XPathValue::Boolean(haystack.starts_with(&*prefix)))
             } else {
                 Ok(XPathValue::Boolean(false))
             }
@@ -1597,6 +1597,44 @@ fn node_set_values(index: &XmlIndex, node: XPathNode, expr: &XPathExpr) -> Resul
         .into_iter()
         .map(|n| XPathValue::String(node_string_value(index, n)))
         .collect())
+}
+
+/// A function argument as a string, the same as `eval_predicate_value(..).as_string()`, but read in
+/// place where the value is already in the document: a literal, a lone attribute (`@code`) and
+/// `text()` (the first text child, from the index) need no node-set and, without references to
+/// decode, no copy.
+fn string_arg<'x>(
+    index: &'x XmlIndex<'x>,
+    node: XPathNode,
+    expr: &'x XPathExpr,
+    position: usize,
+    size: usize,
+) -> Result<std::borrow::Cow<'x, str>> {
+    use std::borrow::Cow;
+    match (expr, node) {
+        (XPathExpr::StringLiteral(s), _) => return Ok(Cow::Borrowed(s.as_str())),
+        (XPathExpr::LocationPath(path), XPathNode::Element(idx))
+            if idx != DOC_ROOT
+                && index.has_indices()
+                && !path.absolute
+                && path.steps.len() == 1
+                && path.steps[0].axis == Axis::Child
+                && path.steps[0].node_test == NodeTest::Text
+                && path.steps[0].predicates.is_empty() =>
+        {
+            return Ok(match index.child_text_slice(idx).first() {
+                Some(&t) => XmlIndex::decode_entities(index.text_content(&index.text_ranges[t as usize])),
+                None => Cow::Borrowed(""),
+            });
+        }
+        (_, XPathNode::Element(idx)) if idx != DOC_ROOT => {
+            if let Some(name) = single_attribute_name(expr) {
+                return Ok(index.attribute_value(idx, &name).unwrap_or(Cow::Borrowed("")));
+            }
+        }
+        _ => {}
+    }
+    Ok(Cow::Owned(eval_predicate_value(index, node, expr, position, size)?.as_string()))
 }
 
 /// `@name = 'literal'` or `@name != 'literal'`, either way round, as (name, literal, whether `=`).

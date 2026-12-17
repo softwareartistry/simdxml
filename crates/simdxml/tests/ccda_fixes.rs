@@ -371,3 +371,26 @@ fn predicates_on_descendant_text_and_nodes() {
     assert_eq!(values(xml, "//s//node()[2]").unwrap(), ["c", ""]);
     assert_eq!(values(xml, "name(//text()[. = 'y']/..)").unwrap(), ["s"]);
 }
+
+// --- contains() and starts-with() read a literal, a lone attribute and text() in place: the same
+// answers as the long way round.
+
+#[test]
+fn string_arguments_read_in_place() {
+    let xml = r#"<r><a d="Blood &amp; x">mg &lt; 5<b/>tail</a><a d="none">no</a><a><!--c-->Blood</a><a/></r>"#;
+    for (fast, slow) in [
+        ("//a[contains(text(), 'mg <')]", "//a[contains(string(text()), 'mg <')]"),
+        ("//a[contains(text(), 'tail')]", "//a[contains(string(text()), 'tail')]"),
+        ("//a[contains(text(), 'Blood')]", "//a[contains(string(child::text()[1]), 'Blood')]"),
+        ("//a[contains(@d, '& x')]", "//a[contains(string(@d), '& x')]"),
+        ("//a[starts-with(@d, 'Blood &')]", "//a[starts-with(string(@d), 'Blood &')]"),
+        ("//a[contains(@nope, '')]", "//a[contains(string(@nope), '')]"),
+        ("//a[starts-with(text(), '')]", "//a[starts-with(string(text()), '')]"),
+        ("//a[contains('mg', text())]", "//a[contains('mg', string(text()))]"),
+    ] {
+        assert_eq!(values(xml, fast).unwrap(), values(xml, slow).unwrap(), "{fast}");
+    }
+    assert_eq!(one(xml, "count(//a[contains(text(), 'mg <')])"), "1");
+    assert_eq!(one(xml, "count(//a[contains(text(), 'tail')])"), "0");
+    assert_eq!(one(xml, "count(//a[starts-with(text(), '')])"), "4");
+}
