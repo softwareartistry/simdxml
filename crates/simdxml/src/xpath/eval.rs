@@ -938,23 +938,16 @@ fn eval_predicate_value(
         XPathExpr::StringLiteral(s) => Ok(XPathValue::String(s.clone())),
         XPathExpr::NumberLiteral(n) => Ok(XPathValue::Number(*n)),
         XPathExpr::FunctionCall(name, args) => eval_function(index, node, name, args, position, size),
-        XPathExpr::LocationPath(path) => {
-            // Special case: @attr (no predicates) — extract attribute value directly
-            if path.steps.len() == 1
-                && path.steps[0].axis == Axis::Attribute
-                && path.steps[0].predicates.is_empty()
-            {
-                if let XPathNode::Element(idx) = node {
-                    if let NodeTest::Name(attr_name) = &path.steps[0].node_test {
-                        // Exclude xmlns declarations — they're namespace nodes
-                        if attr_name != "xmlns" && !attr_name.starts_with("xmlns:") {
-                            if let Some(val) = index.attribute_value(idx, attr_name) {
-                                return Ok(XPathValue::String(val.into_owned()));
-                            }
-                        }
-                    }
-                }
-                return Ok(XPathValue::String(String::new()));
+        XPathExpr::LocationPath(_) => {
+            // Special case: a lone `@code` or `@xsi:type` step — read the value straight from the
+            // tag. `@*` and anything else take the general case below (this returned "" for any
+            // prefixed name, so //*[@xsi:type='CD'] matched nothing).
+            if let Some(name) = single_attribute_name(expr) {
+                let val = match node {
+                    XPathNode::Element(idx) => index.attribute_value(idx, &name),
+                    _ => None,
+                };
+                return Ok(XPathValue::String(val.map(|v| v.into_owned()).unwrap_or_default()));
             }
 
             // General case: evaluate path in context and return string value
@@ -1439,6 +1432,27 @@ fn resolve_namespace_uri(index: &XmlIndex, start_idx: usize, prefix: Option<&str
             return None;
         }
         idx = parent as usize;
+    }
+}
+
+/// The name, as written, of a lone relative attribute step without predicates: `@code` gives
+/// `code`, `@xsi:type` gives `xsi:type`. Such a step selects at most one attribute, so its value can
+/// be read straight from the tag. None for anything else, `@*`, `@p:*` and `xmlns` declarations
+/// (namespace nodes, not attributes) included.
+fn single_attribute_name(expr: &XPathExpr) -> Option<std::borrow::Cow<'_, str>> {
+    let XPathExpr::LocationPath(path) = expr else { return None };
+    let [step] = path.steps.as_slice() else { return None };
+    if path.absolute || step.axis != Axis::Attribute || !step.predicates.is_empty() {
+        return None;
+    }
+    match &step.node_test {
+        NodeTest::Name(name) if name != "xmlns" && !name.starts_with("xmlns:") => {
+            Some(std::borrow::Cow::Borrowed(name))
+        }
+        NodeTest::NamespacedName(prefix, local) if prefix != "xmlns" && local != "*" => {
+            Some(std::borrow::Cow::Owned(format!("{prefix}:{local}")))
+        }
+        _ => None,
     }
 }
 

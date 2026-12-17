@@ -212,3 +212,12 @@ fn attribute_predicate_after_a_position() {
     assert_eq!(one(xml, "count(//c[@code='2'][1])"), "1");
     assert_eq!(one(xml, "count(//c[2][@code='2'])"), "1");
 }
+
+// --- A prefixed attribute or @* in a predicate is read, not taken as "".
+
+#[test]
+fn prefixed_and_wildcard_attributes_in_predicates() {
+    let xml = r#"<r xmlns:xsi="urn:xsi"><value xsi:type="CD" code="1"/><value xsi:type="PQ" v="z"/></r>"#;
+    assert_eq!(one(xml, "count(//*[@xsi:type='CD'])"), "1");
+    assert_eq!(one(xml, "count(//value[@xsi:type='PQ'])"), "1");
+}
