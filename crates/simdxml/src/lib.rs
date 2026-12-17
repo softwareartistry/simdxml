@@ -337,13 +337,65 @@ impl<'a> XmlIndex<'a> {
 
     /// Check if an expression needs CSR indices (multi-step paths use child axis).
     fn needs_indices(expr: &xpath::XPathExpr) -> bool {
+        use xpath::ast::{Axis, NodeTest};
         match expr {
-            xpath::XPathExpr::LocationPath(path) => path.steps.len() > 1,
+            xpath::XPathExpr::LocationPath(path) => {
+                let steps = &path.steps;
+                // `//name` from the document root is a fused scan of the tag arrays, and attribute
+                // and self steps after it read the tag itself: none of them uses the CSR or
+                // close-tag indices, so count(//entry), //code/@code and //*[@code='x'] skip the
+                // three passes that build them. Any other step, or a predicate that walks to
+                // other elements, still builds them.
+                let fused = path.absolute
+                    && steps.len() >= 2
+                    && steps[0].axis == Axis::DescendantOrSelf
+                    && steps[0].node_test == NodeTest::Node
+                    && steps[0].predicates.is_empty()
+                    && steps[1].axis == Axis::Child;
+                if !fused {
+                    return steps.len() > 1;
+                }
+                !steps[2..].iter().all(|s| matches!(s.axis, Axis::Attribute | Axis::SelfAxis))
+                    || steps[1..].iter().flat_map(|s| &s.predicates).any(Self::predicate_needs_indices)
+            }
             xpath::XPathExpr::Union(exprs) => exprs.iter().any(Self::needs_indices),
-            xpath::XPathExpr::FilterPath(inner, _) => Self::needs_indices(inner),
-            xpath::XPathExpr::GlobalFilter(inner, _) => Self::needs_indices(inner),
+            // The steps after a filter, and its predicates, count too: (//entry)[1]//code walks
+            // descendants of the entry it picked.
+            xpath::XPathExpr::FilterPath(inner, steps) => {
+                Self::needs_indices(inner)
+                    || steps.iter().any(|s| {
+                        !matches!(s.axis, xpath::ast::Axis::Attribute | xpath::ast::Axis::SelfAxis)
+                            || s.predicates.iter().any(Self::predicate_needs_indices)
+                    })
+            }
+            xpath::XPathExpr::GlobalFilter(inner, preds) => {
+                Self::needs_indices(inner) || preds.iter().any(Self::predicate_needs_indices)
+            }
             xpath::XPathExpr::FunctionCall(_, args) => args.iter().any(Self::needs_indices),
             _ => false,
+        }
+    }
+
+    /// Whether a predicate walks from the node it tests to other elements (a child or descendant
+    /// step, a union, a filter), which the CSR and close-tag indices speed up. Attribute and self
+    /// steps, literals and functions of those do not.
+    fn predicate_needs_indices(expr: &xpath::XPathExpr) -> bool {
+        use xpath::ast::Axis;
+        match expr {
+            xpath::XPathExpr::LocationPath(path) => {
+                path.absolute
+                    || path.steps.iter().any(|s| {
+                        !matches!(s.axis, Axis::Attribute | Axis::SelfAxis)
+                            || s.predicates.iter().any(Self::predicate_needs_indices)
+                    })
+            }
+            xpath::XPathExpr::FunctionCall(_, args) => args.iter().any(Self::predicate_needs_indices),
+            xpath::XPathExpr::BinaryOp(l, _, r) => {
+                Self::predicate_needs_indices(l) || Self::predicate_needs_indices(r)
+            }
+            xpath::XPathExpr::UnaryMinus(e) => Self::predicate_needs_indices(e),
+            xpath::XPathExpr::StringLiteral(_) | xpath::XPathExpr::NumberLiteral(_) => false,
+            xpath::XPathExpr::Union(_) | xpath::XPathExpr::FilterPath(..) | xpath::XPathExpr::GlobalFilter(..) => true,
         }
     }
 
