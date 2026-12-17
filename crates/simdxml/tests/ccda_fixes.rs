@@ -95,3 +95,17 @@ fn sum_of_a_non_number_is_nan() {
     assert_eq!(one("<r><n>1</n><n>x</n></r>", "sum(//n)"), "NaN");
     assert_eq!(one(r#"<r><q value="1"/><q value="1-2"/></r>"#, "sum(//q/@value)"), "NaN");
 }
+
+// --- contains() and starts-with() see text with its references decoded, on both sides of the
+// batch threshold (8 candidates).
+
+#[test]
+fn contains_and_starts_with_decode_text() {
+    for n in [1, 3, 20] {
+        let xml = format!("<r>{}</r>", "<a>A &amp; B</a><a>other</a>".repeat(n));
+        let want = n.to_string();
+        assert_eq!(one(&xml, "count(//a[contains(., 'A & B')])"), want, "n={n}");
+        assert_eq!(one(&xml, "count(//a[starts-with(., 'A &')])"), want, "n={n}");
+        assert_eq!(one(&xml, "count(//a[contains(., '&amp;')])"), "0", "n={n}");
+    }
+}

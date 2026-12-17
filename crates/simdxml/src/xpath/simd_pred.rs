@@ -88,32 +88,10 @@ pub fn batch_starts_with(
     }).collect()
 }
 
-/// Get the text content of a node as an owned String.
+/// A node's string-value, references decoded: the same text `string()` and comparisons see,
+/// so `contains(., 'A & B')` matches `<a>A &amp; B</a>` (it compared the raw `A &amp; B`).
 fn node_text_content(index: &XmlIndex, node: XPathNode) -> String {
-    match node {
-        XPathNode::Element(idx) => {
-            // Get all text under this element
-            index.all_text(idx)
-        }
-        XPathNode::Text(idx) => {
-            if idx < index.text_ranges.len() {
-                index.text_content(&index.text_ranges[idx]).to_string()
-            } else {
-                String::new()
-            }
-        }
-        XPathNode::Attribute(tag_idx, hash) => {
-            // Find attribute value by hash
-            let names = index.get_all_attribute_names(tag_idx);
-            for name in names {
-                if super::eval::attr_name_hash(name) == hash {
-                    return index.attribute_value(tag_idx, name).map(|v| v.into_owned()).unwrap_or_default();
-                }
-            }
-            String::new()
-        }
-        _ => String::new(),
-    }
+    super::eval::node_string_value(index, node)
 }
 
 #[cfg(test)]
