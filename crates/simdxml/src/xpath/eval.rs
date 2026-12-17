@@ -801,7 +801,7 @@ fn apply_predicate<'a>(
 
         // Comparison: [@attr='value'], [position()=N], etc.
         // Arithmetic: [3 div 3] evaluates to a number → position predicate
-        XPathExpr::BinaryOp(left, op, right) => {
+        XPathExpr::BinaryOp(_, op, _) => {
             let is_arithmetic = matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod);
             if is_arithmetic {
                 // Arithmetic expression as predicate: evaluate to number, compare against position()
@@ -821,30 +821,23 @@ fn apply_predicate<'a>(
                 return Ok(result);
             }
 
+            // [@name = 'literal'] or [@name != 'literal'], either way round: the name is worked out
+            // once rather than per node, and each value compared in place, without a copy.
+            if let Some((name, literal, equal)) = attribute_literal_test(pred) {
+                return Ok(nodes.iter().copied().filter(|&n| match n {
+                    XPathNode::Element(idx) => index
+                        .attribute_value(idx, &name)
+                        .is_some_and(|value| (*value == *literal) == equal),
+                    _ => false,
+                }).collect());
+            }
+
+            // A comparison, `and` or `or`: true or false for each node, with node-set operands
+            // compared as XPath 1.0 section 3.4 says (true when any node matches). Each side was
+            // reduced to its first node's string here, so [code/@code='B'] saw only the first code.
             let mut result = Vec::new();
             for (i, &node) in nodes.iter().enumerate() {
-                // For or/and with LocationPath operands, evaluate as node-set existence
-                let left_val = if matches!(op, BinaryOp::Or | BinaryOp::And) {
-                    if let XPathExpr::LocationPath(_) = left.as_ref() {
-                        let nodes = evaluate_in_context(index, node, left)?;
-                        XPathValue::Boolean(!nodes.is_empty())
-                    } else {
-                        eval_predicate_value(index, node, left, i + 1, nodes.len())?
-                    }
-                } else {
-                    eval_predicate_value(index, node, left, i + 1, nodes.len())?
-                };
-                let right_val = if matches!(op, BinaryOp::Or | BinaryOp::And) {
-                    if let XPathExpr::LocationPath(_) = right.as_ref() {
-                        let nodes = evaluate_in_context(index, node, right)?;
-                        XPathValue::Boolean(!nodes.is_empty())
-                    } else {
-                        eval_predicate_value(index, node, right, i + 1, nodes.len())?
-                    }
-                } else {
-                    eval_predicate_value(index, node, right, i + 1, nodes.len())?
-                };
-                if compare_values(&left_val, op, &right_val) {
+                if predicate_truth(index, node, pred, i + 1, nodes.len())? {
                     result.push(node);
                 }
             }
@@ -1010,78 +1003,58 @@ fn eval_predicate_value(
             Ok(XPathValue::Boolean(value))
         }
         XPathExpr::BinaryOp(left, op, right) => {
-            // For comparison operators with LocationPath operands, implement
+            // For comparison operators with node-set operands, implement
             // XPath 1.0 §3.4 node-set comparison semantics.
             let is_comparison = matches!(op, BinaryOp::Eq | BinaryOp::Neq
                 | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Lte | BinaryOp::Gte);
-            let left_is_path = matches!(left.as_ref(), XPathExpr::LocationPath(_));
-            let right_is_path = matches!(right.as_ref(), XPathExpr::LocationPath(_));
+            let left_is_path = is_nodeset_expr(left);
+            let right_is_path = is_nodeset_expr(right);
 
             if is_comparison && (left_is_path || right_is_path) {
                 // Node-set comparison: if either side is a node-set,
                 // compare each member. "nodeset = value" is true if ANY member matches.
-                let left_nodes = if left_is_path {
-                    evaluate_in_context(index, node, left)?
-                } else {
-                    vec![]
-                };
-                let right_nodes = if right_is_path {
-                    evaluate_in_context(index, node, right)?
-                } else {
-                    vec![]
-                };
+                let left_vals = if left_is_path { node_set_values(index, node, left)? } else { vec![] };
+                let right_vals = if right_is_path { node_set_values(index, node, right)? } else { vec![] };
 
                 let result = if left_is_path && right_is_path {
                     // Both are node-sets: true if any pair of string values matches
-                    let left_vals: Vec<String> = left_nodes.iter().map(|n| node_string_value(index, *n)).collect();
-                    let right_vals: Vec<String> = right_nodes.iter().map(|n| node_string_value(index, *n)).collect();
-                    left_vals.iter().any(|lv| right_vals.iter().any(|rv| {
-                        compare_values(&XPathValue::String(lv.clone()), op, &XPathValue::String(rv.clone()))
-                    }))
+                    left_vals.iter().any(|lv| right_vals.iter().any(|rv| compare_values(lv, op, rv)))
                 } else if left_is_path {
                     let r = eval_predicate_value(index, node, right, position, size)?;
                     // XPath 1.0 §3.4: For = and !=, if other is boolean, convert
                     // node-set to boolean. For < > <= >=, convert to number.
                     let is_eq = matches!(op, BinaryOp::Eq | BinaryOp::Neq);
                     if is_eq && matches!(&r, XPathValue::Boolean(_)) {
-                        let lv = XPathValue::Boolean(!left_nodes.is_empty());
+                        let lv = XPathValue::Boolean(!left_vals.is_empty());
                         compare_values(&lv, op, &r)
                     } else {
-                        left_nodes.iter().any(|n| {
-                            let lv = XPathValue::String(node_string_value(index, *n));
-                            compare_values(&lv, op, &r)
-                        })
+                        left_vals.iter().any(|lv| compare_values(lv, op, &r))
                     }
                 } else {
                     let l = eval_predicate_value(index, node, left, position, size)?;
                     let is_eq = matches!(op, BinaryOp::Eq | BinaryOp::Neq);
                     if is_eq && matches!(&l, XPathValue::Boolean(_)) {
-                        let rv = XPathValue::Boolean(!right_nodes.is_empty());
+                        let rv = XPathValue::Boolean(!right_vals.is_empty());
                         return Ok(XPathValue::Boolean(compare_values(&l, op, &rv)));
                     }
-                    right_nodes.iter().any(|n| {
-                        let rv = XPathValue::String(node_string_value(index, *n));
-                        compare_values(&l, op, &rv)
-                    })
+                    right_vals.iter().any(|rv| compare_values(&l, op, rv))
                 };
                 return Ok(XPathValue::Boolean(result));
             }
 
             let l = eval_predicate_value(index, node, left, position, size)?;
             let r = eval_predicate_value(index, node, right, position, size)?;
-            let ln = l.as_number();
-            let rn = r.as_number();
-            let result = match op {
-                BinaryOp::Add => ln + rn,
-                BinaryOp::Sub => ln - rn,
-                BinaryOp::Mul => ln * rn,
-                BinaryOp::Div => ln / rn,
-                BinaryOp::Mod => ln % rn,
-                _ => {
-                    return Ok(XPathValue::Boolean(compare_values(&l, op, &r)));
-                }
+            // Numbers only for arithmetic: a comparison converts as its operand types say, and
+            // converting here parsed both strings as floats for every [name()='x'] test.
+            let arithmetic: fn(f64, f64) -> f64 = match op {
+                BinaryOp::Add => |a, b| a + b,
+                BinaryOp::Sub => |a, b| a - b,
+                BinaryOp::Mul => |a, b| a * b,
+                BinaryOp::Div => |a, b| a / b,
+                BinaryOp::Mod => |a, b| a % b,
+                _ => return Ok(XPathValue::Boolean(compare_values(&l, op, &r))),
             };
-            Ok(XPathValue::Number(result))
+            Ok(XPathValue::Number(arithmetic(l.as_number(), r.as_number())))
         }
         XPathExpr::Union(_) | XPathExpr::FilterPath(_, _) | XPathExpr::GlobalFilter(_, _) => {
             // Evaluate as nodeset, return string value of first node
@@ -1488,6 +1461,36 @@ fn single_attribute_name(expr: &XPathExpr) -> Option<std::borrow::Cow<'_, str>> 
         }
         _ => None,
     }
+}
+
+/// A node-set operand's members as string values, for a comparison (XPath 1.0 section 3.4). A lone
+/// attribute step is read straight from the tag, without building the node-set.
+fn node_set_values(index: &XmlIndex, node: XPathNode, expr: &XPathExpr) -> Result<Vec<XPathValue>> {
+    if let Some(name) = single_attribute_name(expr) {
+        let XPathNode::Element(idx) = node else { return Ok(vec![]) };
+        return Ok(index.attribute_value(idx, &name)
+            .map(|v| XPathValue::String(v.into_owned()))
+            .into_iter()
+            .collect());
+    }
+    Ok(evaluate_in_context(index, node, expr)?
+        .into_iter()
+        .map(|n| XPathValue::String(node_string_value(index, n)))
+        .collect())
+}
+
+/// `@name = 'literal'` or `@name != 'literal'`, either way round, as (name, literal, whether `=`).
+/// The attribute is at most one node, so the test holds when it exists and its value is (or is not)
+/// the literal.
+fn attribute_literal_test(pred: &XPathExpr) -> Option<(std::borrow::Cow<'_, str>, &str, bool)> {
+    let XPathExpr::BinaryOp(left, op @ (BinaryOp::Eq | BinaryOp::Neq), right) = pred else { return None };
+    let (name, literal) = match (left.as_ref(), right.as_ref()) {
+        (attr, XPathExpr::StringLiteral(literal)) | (XPathExpr::StringLiteral(literal), attr) => {
+            (single_attribute_name(attr)?, literal.as_str())
+        }
+        _ => return None,
+    };
+    Some((name, literal, *op == BinaryOp::Eq))
 }
 
 fn compare_values(left: &XPathValue, op: &BinaryOp, right: &XPathValue) -> bool {

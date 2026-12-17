@@ -220,12 +220,28 @@ fn prefixed_and_wildcard_attributes_in_predicates() {
     let xml = r#"<r xmlns:xsi="urn:xsi"><value xsi:type="CD" code="1"/><value xsi:type="PQ" v="z"/></r>"#;
     assert_eq!(one(xml, "count(//*[@xsi:type='CD'])"), "1");
     assert_eq!(one(xml, "count(//value[@xsi:type='PQ'])"), "1");
+    assert_eq!(one(xml, "count(//value[@*='z'])"), "1"); // not only the first attribute
 }
 
 // --- A node-set in a comparison matches when any of its nodes does; in and/or, not() and
 // boolean() it is true when it is not empty, whatever its text.
 
 const OBS: &str = r#"<r><o><code code="A"/><code code="B"/><value/><statusCode/></o><o><code code="C"/></o></r>"#;
+
+#[test]
+fn node_set_comparisons_are_existential() {
+    assert_eq!(one(OBS, "count(//o[code/@code='B'])"), "1"); // saw only the first code
+    assert_eq!(one(OBS, "count(//o['B'=code/@code])"), "1");
+    assert_eq!(one(OBS, "count(//o[.//@code='B'])"), "1");
+    assert_eq!(one(OBS, "count(//o[code/@code!='A'])"), "2");
+    assert_eq!(one(OBS, "count(//r[o/code/@code='C'])"), "1");
+    assert_eq!(one(OBS, "count(//o[(code)[2]/@code='B'])"), "1");
+    // a lone attribute against a literal: true only where the attribute exists
+    assert_eq!(one(OBS, "count(//code[@code != 'A'])"), "2");
+    assert_eq!(one(OBS, "count(//*[@code != 'A'])"), "2");
+    assert_eq!(one(OBS, "count(//*['B' = @code])"), "1");
+    assert_eq!(one(OBS, "count(//*[@nope != 'x'])"), "0");
+}
 
 #[test]
 fn empty_elements_count_as_present() {
