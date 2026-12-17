@@ -342,3 +342,18 @@ fn descendant_text_includes_the_context_elements_own_text() {
     assert_eq!(one(xml, "count(/r/s//node())"), "4");
     assert_eq!(values(xml, "(//s)[2]//text()").unwrap(), ["t"]);
 }
+
+// --- //x[pred] below an element x leaves that element out, as //x without a predicate does.
+
+#[test]
+fn descendant_predicates_leave_out_the_context_element() {
+    let xml = "<r><section n='1'><section n='2'><section n='3'/></section></section></r>";
+    assert_eq!(values(xml, "//section//section/@n").unwrap(), ["2", "3"]);
+    assert_eq!(values(xml, "//section//section[@n]/@n").unwrap(), ["2", "3"]);
+    assert_eq!(values(xml, "/r/section//section[1]/@n").unwrap(), ["2", "3"]);
+    assert_eq!(values(xml, "(//section)[2]//section[@n]/@n").unwrap(), ["3"]);
+    // below a self-closing element, or a comment, there is nothing to find
+    let xml = r#"<r><b n="1"/><!--c--><b n="2"><b n="3"/></b></r>"#;
+    assert_eq!(every_way(xml, "//b//b[@n]/@n"), ["3"]);
+    assert!(every_way(xml, "//comment()//b[@n]").is_empty());
+}

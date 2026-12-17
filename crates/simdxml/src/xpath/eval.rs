@@ -603,8 +603,10 @@ fn eval_fused_descendant_child_with_preds(
         let (scan_start, scan_end) = match ctx_node {
             XPathNode::Element(DOC_ROOT) => (0, index.tag_count()),
             XPathNode::Element(idx) if idx < index.tag_count() => {
-                let close = index.matching_close(idx).unwrap_or(index.tag_count());
-                (idx, close)
+                // From the tag after the context element, as in eval_fused_descendant_child: the
+                // context element is no child of a node in its own descendant-or-self. A
+                // self-closing tag, comment or PI has nothing below it: an empty range.
+                (idx + 1, index.matching_close(idx).map_or(idx + 1, |close| close.max(idx + 1)))
             }
             _ => continue,
         };
