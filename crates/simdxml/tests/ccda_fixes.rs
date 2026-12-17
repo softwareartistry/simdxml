@@ -301,3 +301,16 @@ fn attribute_and_self_steps_keep_document_order() {
     assert_eq!(values(xml, "//*[@*]/self::*/@*").unwrap(), ["1", "2", "3", "4", "5"]);
     assert_eq!(one(xml, "count(//node()/self::*)"), "4");
 }
+
+// --- An open tag ends at the first '>' outside quotes; "/>" makes it self-closing.
+
+#[test]
+fn tags_with_slashes_and_quotes_in_values() {
+    let xml = r#"<r><a href="x/">t</a><b v='>'/><c v="a'b/" w='"'/><d/></r>"#;
+    assert_eq!(values(xml, "/r/a").unwrap(), ["t"]);
+    assert_eq!(one(xml, "count(/r/*)"), "4");
+    assert_eq!(values(xml, "/r/b/@v").unwrap(), [">"]);
+    assert_eq!(values(xml, "/r/c/@v").unwrap(), ["a'b/"]);
+    assert_eq!(values(xml, "/r/c/@w").unwrap(), ["\""]);
+    assert_eq!(values(xml, "name(/r/d/following-sibling::*)").unwrap(), [""]);
+}

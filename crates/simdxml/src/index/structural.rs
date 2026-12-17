@@ -239,28 +239,23 @@ pub fn parse_scalar<'a>(input: &'a [u8]) -> Result<XmlIndex<'a>> {
                     }
                     let name_end = pos;
 
-                    // Skip attributes to find > or />
-                    let mut self_closing = false;
-                    while pos < input.len() && input[pos] != b'>' {
-                        if input[pos] == b'/' && pos + 1 < input.len() && input[pos + 1] == b'>' {
-                            self_closing = true;
-                            pos += 1;
-                            break;
-                        }
-                        // Skip quoted attribute values (memchr for closing quote)
-                        if input[pos] == b'"' {
-                            pos += 1;
-                            if let Some(off) = memchr(b'"', &input[pos..]) { pos += off; }
-                        } else if input[pos] == b'\'' {
-                            pos += 1;
-                            if let Some(off) = memchr(b'\'', &input[pos..]) { pos += off; }
+                    // Skip attributes to find > or />: names and whitespace byte by byte, testing only
+                    // for '>' and quotes; quoted values with memchr. "/>" is checked once, at the end.
+                    while pos < input.len() {
+                        match input[pos] {
+                            b'>' => break,
+                            quote @ (b'"' | b'\'') => {
+                                pos += 1;
+                                if let Some(off) = memchr(quote, &input[pos..]) { pos += off; }
+                            }
+                            _ => {}
                         }
                         pos += 1;
                     }
-
                     if pos >= input.len() {
                         return Err(SimdXmlError::UnclosedTag(tag_start));
                     }
+                    let self_closing = input[pos - 1] == b'/';
 
                     let tag_type = if self_closing {
                         TagType::SelfClose
