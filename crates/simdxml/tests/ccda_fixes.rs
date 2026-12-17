@@ -394,3 +394,20 @@ fn string_arguments_read_in_place() {
     assert_eq!(one(xml, "count(//a[contains(text(), 'tail')])"), "0");
     assert_eq!(one(xml, "count(//a[starts-with(text(), '')])"), "4");
 }
+
+// --- An attribute is found by its name outside quoted values, never inside another attribute's
+// value (issue #2).
+
+#[test]
+fn attribute_names_inside_other_values_are_not_attributes() {
+    let xml = r#"<r><obs note="see code='5' here" code="7"/><obs note="code='9'"/><obs n='a code="3"' code='4'/></r>"#;
+    assert_eq!(values(xml, "//obs/@code").unwrap(), ["7", "4"]);
+    assert_eq!(values(xml, "string(//obs[1]/@code)").unwrap(), ["7"]);
+    assert_eq!(one(xml, "count(//obs[@code])"), "2");
+    assert_eq!(one(xml, "count(//obs[@code='5'])"), "0");
+    assert_eq!(one(xml, "count(//obs[@code='9'])"), "0");
+    assert_eq!(one(xml, "count(//*[@code='7'])"), "1");
+    assert_eq!(one(xml, "count(//obs[@code='3'])"), "0");
+    assert_eq!(values(xml, "//obs[contains(@code, '7')]/@note").unwrap(), ["see code='5' here"]);
+    assert_eq!(values(xml, "//obs[2]/@note").unwrap(), ["code='9'"]);
+}

@@ -26,6 +26,8 @@ impl<'a> XmlIndex<'a> {
 
         // SIMD-accelerated: use memchr to jump to first byte of attr name
         let mut pos = 0;
+        // tag_bytes[outside..] starts outside any quoted value, as far as checked so far.
+        let mut outside = 0;
         while let Some(off) = memchr::memchr(first, &tag_bytes[pos..]) {
             pos += off;
             if pos + name.len() + 1 >= tag_bytes.len() { break; }
@@ -35,6 +37,26 @@ impl<'a> XmlIndex<'a> {
                 && tag_bytes[pos + name.len()] == b'='
                 && (pos == 0 || tag_bytes[pos - 1].is_ascii_whitespace())
             {
+                // A match can lie inside another attribute's value: in note="see code='5'"
+                // code="7", the first code=' is text. Skip the quoted values before the match; if
+                // one runs past it, it was text, and the search goes on after that value. Only
+                // matches pay for this, so tags without the attribute cost what they did.
+                let mut inside = false;
+                while let Some(q) = memchr::memchr2(b'"', b'\'', &tag_bytes[outside..pos]) {
+                    let open = outside + q;
+                    match memchr::memchr(tag_bytes[open], &tag_bytes[open + 1..]) {
+                        Some(len) => outside = open + 1 + len + 1,
+                        None => return None,
+                    }
+                    if outside > pos {
+                        inside = true;
+                        break;
+                    }
+                }
+                if inside {
+                    pos = outside;
+                    continue;
+                }
                 let val_start = pos + name.len() + 1;
                 let quote = tag_bytes[val_start];
                 if quote == b'"' || quote == b'\'' {
