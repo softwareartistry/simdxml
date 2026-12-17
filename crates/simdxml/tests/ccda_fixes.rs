@@ -194,3 +194,21 @@ fn contains_and_starts_with_decode_text() {
         assert_eq!(one(&xml, "count(//a[contains(., '&amp;')])"), "0", "n={n}");
     }
 }
+
+// --- The fused `//name[@attr='v']` scan: only for a plain name test, only for a first predicate.
+
+#[test]
+fn attribute_predicate_on_wildcard_and_prefixed_steps() {
+    let xml = r#"<r xmlns:h="urn:h"><a code="1"/><b code="2"/><h:c code="1"/></r>"#;
+    assert_eq!(one(xml, "count(//*[@code='1'])"), "2"); // matched every element
+    assert_eq!(one(xml, "count(//h:c[@code='1'])"), "1");
+    assert_eq!(one(xml, "count(//h:c[@code='2'])"), "0");
+}
+
+#[test]
+fn attribute_predicate_after_a_position() {
+    let xml = r#"<r><c code="1"/><c code="2"/></r>"#;
+    assert_eq!(one(xml, "count(//c[1][@code='2'])"), "0"); // was //c[@code='2'][1]
+    assert_eq!(one(xml, "count(//c[@code='2'][1])"), "1");
+    assert_eq!(one(xml, "count(//c[2][@code='2'])"), "1");
+}

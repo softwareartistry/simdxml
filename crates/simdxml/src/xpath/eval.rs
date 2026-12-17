@@ -549,7 +549,12 @@ fn eval_fused_descendant_child_with_preds(
     // Detect simple @attr='literal' predicate for inline evaluation.
     // Instead of collecting all candidates then filtering, check the
     // attribute during the scan — avoids materializing non-matching nodes.
-    let inline_attr_pred = extract_simple_attr_eq(&child_step.predicates);
+    // Only for a plain name test, the one scan below that applies it: for `*` or `prefix:name` the
+    // predicate was skipped and never applied, so //*[@a='v'] matched every element.
+    let inline_attr_pred = match child_step.node_test {
+        NodeTest::Name(_) => extract_simple_attr_eq(&child_step.predicates),
+        _ => None,
+    };
 
     for &ctx_node in context {
         let (scan_start, scan_end) = match ctx_node {
@@ -2185,10 +2190,11 @@ fn eval_namespace_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
         .collect()
 }
 
-/// Extract a simple `@attr='literal'` predicate for inline evaluation during scan.
-/// Returns (attr_name, value, predicate_index) if found.
+/// Extract a simple `@attr='literal'` predicate (either way round) for inline evaluation during
+/// scan. Returns (attr_name, value, predicate_index) if found. Only the first predicate: one after a
+/// positional predicate cannot be applied before it (`//c[1][@code='2']` is not `//c[@code='2'][1]`).
 fn extract_simple_attr_eq(predicates: &[XPathExpr]) -> Option<(String, String, usize)> {
-    for (i, pred) in predicates.iter().enumerate() {
+    for (i, pred) in predicates.iter().enumerate().take(1) {
         if let XPathExpr::BinaryOp(left, BinaryOp::Eq, right) = pred {
             // Check: left is @attr, right is 'literal'
             if let XPathExpr::LocationPath(path) = left.as_ref() {
