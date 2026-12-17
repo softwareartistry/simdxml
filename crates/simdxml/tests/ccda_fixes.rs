@@ -1,0 +1,61 @@
+//! Fixes for querying C-CDA documents: each test holds the value XPath 1.0 gives, which simdxml
+//! 0.2.1 got wrong. Expected values agree with libxml2 and pugixml.
+
+use simdxml::xpath::{node_string_value, StandaloneResult, XPathResult};
+
+/// Evaluate `xpath` on `xml` the way a caller sees it: a node-set as its nodes' string-values,
+/// anything else as its one value.
+fn values(xml: &str, xpath: &str) -> Result<Vec<String>, String> {
+    let mut index = simdxml::parse(xml.as_bytes()).map_err(|e| e.to_string())?;
+    match index.eval(xpath) {
+        Ok(XPathResult::NodeSet(nodes)) => {
+            Ok(nodes.iter().map(|n| node_string_value(&index, *n)).collect())
+        }
+        Ok(XPathResult::String(s)) => Ok(vec![s]),
+        Ok(XPathResult::Number(n)) => Ok(vec![n.to_string()]),
+        Ok(XPathResult::Boolean(b)) => Ok(vec![b.to_string()]),
+        // Not a location path: the expression evaluator.
+        Err(path_error) => match index.eval_expr(xpath) {
+            Ok(StandaloneResult::String(s)) => Ok(vec![s]),
+            Ok(StandaloneResult::Number(n)) => Ok(vec![n.to_string()]),
+            Ok(StandaloneResult::Boolean(b)) => Ok(vec![b.to_string()]),
+            Err(e) => Err(format!("{path_error} / {e}")),
+        },
+    }
+}
+
+fn one(xml: &str, xpath: &str) -> String {
+    let v = values(xml, xpath).unwrap_or_else(|e| panic!("{xpath}: {e}"));
+    assert_eq!(v.len(), 1, "{xpath}: {v:?}");
+    v.into_iter().next().unwrap()
+}
+
+// --- A call to a function XPath 1.0 does not define is an error when the expression is parsed.
+
+#[test]
+fn unknown_function_is_an_error() {
+    for xpath in [
+        "foo(//a)",
+        "//a[contain(., 'x')]",   // in a predicate: never evaluated on an empty document
+        "count(//a) + nope()",
+        "(//a)[frist()]",
+    ] {
+        let err = values("<r/>", xpath).expect_err(xpath);
+        assert!(err.contains("Unknown function"), "{xpath}: {err}");
+    }
+}
+
+#[test]
+fn every_core_function_still_parses() {
+    let xml = r#"<r xml:lang="en"><a id="i">1</a><a>2</a></r>"#;
+    for xpath in [
+        "last()", "position()", "count(//a)", "id('i')", "local-name(/*)", "namespace-uri(/*)",
+        "name(/*)", "string(//a)", "concat('a','b')", "starts-with('ab','a')", "contains('ab','b')",
+        "substring-before('a-b','-')", "substring-after('a-b','-')", "substring('abc',2)",
+        "string-length('ab')", "normalize-space(' a ')", "translate('ab','a','A')", "boolean(1)",
+        "not(0)", "true()", "false()", "lang('en')", "number('1')", "sum(//a)", "floor(1.5)",
+        "ceiling(1.5)", "round(1.5)",
+    ] {
+        values(xml, xpath).unwrap_or_else(|e| panic!("{xpath}: {e}"));
+    }
+}

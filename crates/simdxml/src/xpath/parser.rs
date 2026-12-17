@@ -30,7 +30,7 @@ use crate::error::{Result, SimdXmlError};
 pub fn parse_xpath_predicate_expr(input: &str) -> Result<XPathExpr> {
     let input = input.trim();
     match predicate_expr(input) {
-        Ok(("", expr)) => Ok(expr),
+        Ok(("", expr)) => check_functions(&expr).map(|()| expr),
         Ok((rest, _)) => Err(SimdXmlError::XPathParseError(format!(
             "Unexpected trailing input: '{rest}'"
         ))),
@@ -42,11 +42,46 @@ pub fn parse_xpath_predicate_expr(input: &str) -> Result<XPathExpr> {
 pub fn parse_xpath(input: &str) -> Result<XPathExpr> {
     let input = input.trim();
     match xpath_expr(input) {
-        Ok(("", expr)) => Ok(expr),
+        Ok(("", expr)) => check_functions(&expr).map(|()| expr),
         Ok((rest, _)) => Err(SimdXmlError::XPathParseError(format!(
             "Unexpected trailing input: '{rest}'"
         ))),
         Err(e) => Err(SimdXmlError::XPathParseError(format!("{e}"))),
+    }
+}
+
+/// The XPath 1.0 core function library (section 4): the only function names an expression may call.
+const CORE_FUNCTIONS: [&str; 27] = [
+    "last", "position", "count", "id", "local-name", "namespace-uri", "name",
+    "string", "concat", "starts-with", "contains", "substring-before", "substring-after",
+    "substring", "string-length", "normalize-space", "translate",
+    "boolean", "not", "true", "false", "lang",
+    "number", "sum", "floor", "ceiling", "round",
+];
+
+/// Reject a call to a function XPath 1.0 does not define, anywhere in the expression (predicates
+/// included), when the expression is parsed: as libxml2 and pugixml do, so a misspelt name is an
+/// error even where it is never evaluated, never an empty result.
+fn check_functions(expr: &XPathExpr) -> Result<()> {
+    fn steps(steps: &[Step]) -> Result<()> {
+        steps.iter().flat_map(|s| &s.predicates).try_for_each(check_functions)
+    }
+    match expr {
+        XPathExpr::FunctionCall(name, args) => {
+            if !CORE_FUNCTIONS.contains(&name.as_str()) {
+                return Err(SimdXmlError::XPathParseError(format!("Unknown function: {name}()")));
+            }
+            args.iter().try_for_each(check_functions)
+        }
+        XPathExpr::LocationPath(path) => steps(&path.steps),
+        XPathExpr::BinaryOp(l, _, r) => check_functions(l).and_then(|()| check_functions(r)),
+        XPathExpr::UnaryMinus(e) => check_functions(e),
+        XPathExpr::Union(es) => es.iter().try_for_each(check_functions),
+        XPathExpr::FilterPath(e, st) => check_functions(e).and_then(|()| steps(st)),
+        XPathExpr::GlobalFilter(e, preds) => {
+            check_functions(e).and_then(|()| preds.iter().try_for_each(check_functions))
+        }
+        XPathExpr::StringLiteral(_) | XPathExpr::NumberLiteral(_) => Ok(()),
     }
 }
 

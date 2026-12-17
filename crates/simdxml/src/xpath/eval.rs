@@ -1396,7 +1396,8 @@ fn eval_function(
                 _ => Ok(XPathValue::String(String::new())),
             }
         }
-        _ => Ok(XPathValue::String(String::new())),
+        // Unreachable for parsed expressions (`parser::check_functions` rejects unknown names).
+        _ => Err(SimdXmlError::XPathEvalError(format!("Unknown function: {name}()"))),
     }
 }
 
