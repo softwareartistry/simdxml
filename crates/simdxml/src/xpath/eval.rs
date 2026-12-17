@@ -771,8 +771,15 @@ fn eval_step<'a>(
     }
 
     // XPath node sets are always unique, in document order.
-    // Skip dedup/sort for single-context-node (already unique and ordered).
-    if context.len() > 1 {
+    // Skip dedup/sort for single-context-node (already unique and ordered), and for the attribute
+    // and self axes from context nodes that are unique and in document order: each node's own
+    // attributes lie between it and its first child, so the results cannot repeat or interleave.
+    // (The document root comes first in document order, though node_doc_pos puts it last.)
+    let ordered = matches!(step.axis, Axis::Attribute | Axis::SelfAxis)
+        && context.windows(2).all(|w| {
+            matches!(w[0], XPathNode::Element(DOC_ROOT)) || node_doc_pos(index, &w[0]) < node_doc_pos(index, &w[1])
+        });
+    if context.len() > 1 && !ordered {
         dedup_nodes(&mut result);
         sort_doc_order(index, &mut result);
     }

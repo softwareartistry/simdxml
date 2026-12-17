@@ -289,3 +289,15 @@ fn attribute_existence_predicates() {
     assert_eq!(one(xml, "count(//*[@xmlns])"), "0");
     assert_eq!(one(xml, "count(//*[not(@code)])"), "4");
 }
+
+// --- Attribute and self steps from ordered context nodes: document order, each node once.
+
+#[test]
+fn attribute_and_self_steps_keep_document_order() {
+    let xml = r#"<r a="1"><s b="2" c="3"><t d="4"/></s><u e="5"/></r>"#;
+    assert_eq!(values(xml, "//@*").unwrap(), ["1", "2", "3", "4", "5"]);
+    assert_eq!(values(xml, "//*/@*").unwrap(), ["1", "2", "3", "4", "5"]);
+    assert_eq!(values(xml, "(//u | //s)/@*").unwrap(), ["2", "3", "5"]);
+    assert_eq!(values(xml, "//*[@*]/self::*/@*").unwrap(), ["1", "2", "3", "4", "5"]);
+    assert_eq!(one(xml, "count(//node()/self::*)"), "4");
+}
