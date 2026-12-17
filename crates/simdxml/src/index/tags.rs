@@ -205,53 +205,14 @@ impl<'a> XmlIndex<'a> {
 
     /// Extract namespace declarations (xmlns:prefix="uri") from a tag.
     /// Returns Vec<(prefix, uri)>. Does not include inherited namespaces.
+    ///
+    /// Read attribute by attribute, so text such as note="xmlns:x='u'" inside another value is not
+    /// a declaration.
     pub fn get_namespace_decls(&self, tag_idx: usize) -> Vec<(&'a str, &'a str)> {
-        let start = self.tag_starts[tag_idx] as usize;
-        let end = self.tag_ends[tag_idx] as usize;
-        let tag_str = std::str::from_utf8(&self.input[start..=end]).unwrap_or("");
-        let mut result = Vec::new();
-
-        let mut pos = 0;
-        while pos < tag_str.len() {
-            if let Some(idx) = tag_str[pos..].find("xmlns:") {
-                let abs_idx = pos + idx;
-                let after = &tag_str[abs_idx + 6..];
-                if let Some(eq) = after.find('=') {
-                    let prefix = &after[..eq];
-                    let rest = &after[eq + 1..];
-                    let (quote, rest) = if rest.starts_with('"') {
-                        ('"', &rest[1..])
-                    } else if rest.starts_with('\'') {
-                        ('\'', &rest[1..])
-                    } else {
-                        pos = abs_idx + 6;
-                        continue;
-                    };
-                    if let Some(end_q) = rest.find(quote) {
-                        let uri = &rest[..end_q];
-                        // Return slices from original input
-                        let prefix_offset = start + abs_idx + 6;
-                        let uri_offset = start + abs_idx + 6 + eq + 2; // +2 for = and quote
-                        let prefix_slice = std::str::from_utf8(
-                            &self.input[prefix_offset..prefix_offset + prefix.len()]
-                        ).unwrap_or(prefix);
-                        let uri_slice = std::str::from_utf8(
-                            &self.input[uri_offset..uri_offset + uri.len()]
-                        ).unwrap_or(uri);
-                        result.push((prefix_slice, uri_slice));
-                        pos = abs_idx + 6 + eq + 2 + end_q + 1;
-                    } else {
-                        pos = abs_idx + 6;
-                    }
-                } else {
-                    pos = abs_idx + 6;
-                }
-            } else {
-                break;
-            }
-        }
-
-        result
+        self.attributes(tag_idx)
+            .into_iter()
+            .filter_map(|(name, uri)| name.strip_prefix("xmlns:").map(|prefix| (prefix, uri)))
+            .collect()
     }
 }
 

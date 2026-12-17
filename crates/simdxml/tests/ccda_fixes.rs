@@ -445,3 +445,12 @@ fn namespace_axis() {
     assert_eq!(values(xml, "namespace-uri(//sdtc:r)").unwrap(), ["S"]);
     assert_eq!(values(xml, "namespace-uri(//ns2:r)").unwrap(), ["S2"]);
 }
+
+// --- get_namespace_decls reads the tag's own declarations, not text inside a value.
+
+#[test]
+fn namespace_declarations_are_attributes_not_text() {
+    let xml = r#"<C xmlns="V" note="see xmlns:fake='F'" xmlns:sdtc="S" xmlns:xsi='X'/>"#;
+    let index = simdxml::parse(xml.as_bytes()).unwrap();
+    assert_eq!(index.get_namespace_decls(0), [("sdtc", "S"), ("xsi", "X")]);
+}
