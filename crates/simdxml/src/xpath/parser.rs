@@ -89,60 +89,41 @@ fn xpath_expr(input: &str) -> IResult<&str, XPathExpr> {
     alt((parenthesized_filter, function_path_expr, union_expr, location_path_expr))(input)
 }
 
-/// Function call optionally followed by a path: id('x')/p[1]
+/// Function call, then predicates and a path, as [`filter_tail`] reads them: `id('x')/p[1]`.
 fn function_path_expr(input: &str) -> IResult<&str, XPathExpr> {
     let (input, func) = function_call_expr(input)?;
-    // Check for following path steps (e.g., id('x')/p or id('x')//p)
-    if input.starts_with('/') {
-        let (input, steps) = parse_continuation_steps(input)?;
-        if steps.is_empty() {
-            Ok((input, func))
-        } else {
-            Ok((input, XPathExpr::FilterPath(Box::new(func), steps)))
-        }
-    } else {
-        // Check for predicates: id('x')[1]
-        let (input, preds) = predicates(input)?;
-        if preds.is_empty() {
-            Ok((input, func))
-        } else {
-            Ok((input, XPathExpr::GlobalFilter(Box::new(func), preds)))
-        }
-    }
+    filter_tail(input, func)
 }
 
-/// Parenthesized filter: (expr)[pred] or (expr)/path — evaluate expr, then filter or continue path
+/// Parenthesized filter: `(expr)`, then predicates and a path, as [`filter_tail`] reads them.
 fn parenthesized_filter(input: &str) -> IResult<&str, XPathExpr> {
     let (input, _) = char('(')(input)?;
     let (input, _) = multispace0(input)?;
     let (input, inner) = xpath_expr(input)?;
     let (input, _) = multispace0(input)?;
     let (input, _) = char(')')(input)?;
+    filter_tail(input, inner)
+}
 
-    // Check for path continuation: (.)/foo or (.)//foo
-    if input.starts_with('/') {
-        let (input, steps) = parse_continuation_steps(input)?;
-        if steps.is_empty() {
-            Ok((input, inner))
-        } else {
-            // Check for predicates after the path steps
-            let (input, preds) = predicates(input)?;
-            let expr = XPathExpr::FilterPath(Box::new(inner), steps);
-            if preds.is_empty() {
-                Ok((input, expr))
-            } else {
-                Ok((input, XPathExpr::GlobalFilter(Box::new(expr), preds)))
-            }
-        }
+/// The rest of a filter expression after its primary (XPath 1.0 [20] FilterExpr and [19]
+/// PathExpr): any predicates, applied to the primary's whole node-set in document order, then
+/// optionally `/` or `//` and a relative path from each node they leave. So `(//code)[3]/@code`
+/// is the third `code` of the document's, then its `@code`; `(//a)/b` takes every `b` of each `a`.
+fn filter_tail(input: &str, primary: XPathExpr) -> IResult<&str, XPathExpr> {
+    let (input, preds) = predicates(input)?;
+    let expr = if preds.is_empty() {
+        primary
     } else {
-        let (input, preds) = predicates(input)?;
-        if preds.is_empty() {
-            // Just parenthesized, no filter
-            Ok((input, inner))
-        } else {
-            // GlobalFilter: evaluate inner, then apply predicates to the whole result set
-            Ok((input, XPathExpr::GlobalFilter(Box::new(inner), preds)))
-        }
+        XPathExpr::GlobalFilter(Box::new(primary), preds)
+    };
+    if !input.starts_with('/') {
+        return Ok((input, expr));
+    }
+    let (input, steps) = parse_continuation_steps(input)?;
+    if steps.is_empty() {
+        Ok((input, expr))
+    } else {
+        Ok((input, XPathExpr::FilterPath(Box::new(expr), steps)))
     }
 }
 
@@ -658,8 +639,10 @@ fn union_path_expr(input: &str) -> IResult<&str, XPathExpr> {
 fn primary_expr_inner(input: &str) -> IResult<&str, XPathExpr> {
     let (input, _) = multispace0(input)?;
     alt((
-        function_call_expr,
-        parenthesized_pred_expr,
+        // A function call or a parenthesised expression may be filtered and continued as a path
+        // here too, as in a function's argument: name((//@*)[1]), count((//entry)[1]//code).
+        |i| function_call_expr(i).and_then(|(i, e)| filter_tail(i, e)),
+        |i| parenthesized_pred_expr(i).and_then(|(i, e)| filter_tail(i, e)),
         string_literal_expr,
         number_literal_expr,
         nested_path_expr,

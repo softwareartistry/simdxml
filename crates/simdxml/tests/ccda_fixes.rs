@@ -57,6 +57,32 @@ fn attribute_value_accessor_borrows_when_nothing_to_decode() {
     assert_eq!(index.attribute_value(0, "c"), None);
 }
 
+// --- A filter expression may be followed by a path, and may be a function's argument.
+
+const CODES: &str = r#"<r><e><c code="1"/></e><e><c code="2"/><c code="3"/></e></r>"#;
+
+#[test]
+fn filter_then_path() {
+    assert_eq!(values(CODES, "(//c)[3]/@code").unwrap(), ["3"]);
+    assert_eq!(values(CODES, "(//e)[2]/c/@code").unwrap(), ["2", "3"]);
+    assert_eq!(values(CODES, "(//e)[last()]//c[1]/@code").unwrap(), ["2"]);
+    // differs from //c[1], the first c of each parent
+    assert_eq!(values(CODES, "//c[1]/@code").unwrap(), ["1", "2"]);
+}
+
+#[test]
+fn filter_as_function_argument() {
+    assert_eq!(one(CODES, "count((//e)[2]/c)"), "2");
+    assert_eq!(one(CODES, "string((//c)[2]/@code)"), "2");
+    assert_eq!(one(CODES, "name((//@*)[1])"), "code");
+}
+
+#[test]
+fn filter_forms_that_already_worked() {
+    assert_eq!(values(CODES, "(//c)[2]").unwrap().len(), 1);
+    assert_eq!(values(CODES, "(//e)/c/@code").unwrap(), ["1", "2", "3"]);
+}
+
 // --- A call to a function XPath 1.0 does not define is an error when the expression is parsed.
 
 #[test]
