@@ -341,7 +341,7 @@ impl<'a> XmlIndex<'a> {
         match expr {
             xpath::XPathExpr::LocationPath(path) => {
                 let steps = &path.steps;
-                // `//name` from the document root is a fused scan of the tag arrays, and attribute
+                // `//name` and `//@name` from the document root are fused scans of the tag arrays, and attribute
                 // and self steps after it read the tag itself: none of them uses the CSR or
                 // close-tag indices, so count(//entry), //code/@code and //*[@code='x'] skip the
                 // three passes that build them. Any other step, or a predicate that walks to
@@ -351,7 +351,7 @@ impl<'a> XmlIndex<'a> {
                     && steps[0].axis == Axis::DescendantOrSelf
                     && steps[0].node_test == NodeTest::Node
                     && steps[0].predicates.is_empty()
-                    && steps[1].axis == Axis::Child;
+                    && matches!(steps[1].axis, Axis::Child | Axis::Attribute);
                 if !fused {
                     return steps.len() > 1;
                 }

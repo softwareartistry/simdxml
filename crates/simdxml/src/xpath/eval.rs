@@ -387,6 +387,18 @@ fn eval_location_path<'a>(
                 )?;
             }
             i += 2;
+        } else if i + 1 < steps.len()
+            && steps[i].axis == Axis::DescendantOrSelf
+            && steps[i].node_test == NodeTest::Node
+            && steps[i].predicates.is_empty()
+            && steps[i + 1].axis == Axis::Attribute
+        {
+            // Pattern: DescendantOrSelf::node() + attribute::test, as in //@code or //@*. Only
+            // elements have attributes, so the first step keeps just the elements, which come in
+            // document order from the tag arrays: no text nodes, no sort.
+            context = descendant_or_self_elements(index, &context);
+            context = eval_step(index, &context, &steps[i + 1])?;
+            i += 2;
         } else {
             context = eval_step(index, &context, &steps[i])?;
             i += 1;
@@ -394,6 +406,27 @@ fn eval_location_path<'a>(
     }
 
     Ok(context)
+}
+
+/// The elements among descendant-or-self::node() of each context node, unique and in document order.
+fn descendant_or_self_elements(index: &XmlIndex, context: &[XPathNode]) -> Vec<XPathNode> {
+    let is_element = |i: usize| matches!(index.tag_types[i], TagType::Open | TagType::SelfClose);
+    let mut result = Vec::new();
+    for &node in context {
+        let XPathNode::Element(idx) = node else { continue };
+        // An open tag's descendants lie between it and its close tag; a self-closing tag has none.
+        let range = if idx == DOC_ROOT {
+            0..index.tag_count()
+        } else {
+            idx..index.matching_close(idx).map_or(idx + 1, |close| close.max(idx + 1))
+        };
+        result.extend(range.filter(|&i| is_element(i)).map(XPathNode::Element));
+    }
+    if context.len() > 1 {
+        dedup_nodes(&mut result);
+        sort_doc_order(index, &mut result);
+    }
+    result
 }
 
 /// Fused descendant-or-self::node()/child::test[preds] — single pass over all tags.

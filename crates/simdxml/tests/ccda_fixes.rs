@@ -314,3 +314,20 @@ fn tags_with_slashes_and_quotes_in_values() {
     assert_eq!(values(xml, "/r/c/@w").unwrap(), ["\""]);
     assert_eq!(values(xml, "name(/r/d/following-sibling::*)").unwrap(), [""]);
 }
+
+// --- //@name walks only the elements: the same attributes, in document order, as the long way.
+
+#[test]
+fn descendant_attributes() {
+    let xml = r#"<?xml version="1.0"?><!-- c --><r a="1" xmlns:x="u"><s b="2">t<s b="3" x:c="4"/></s><?pi d?><u b="5"/></r>"#;
+    assert_eq!(one(xml, "count(//@*)"), "5");
+    assert_eq!(values(xml, "//@b").unwrap(), ["2", "3", "5"]);
+    assert_eq!(values(xml, "//@x:c").unwrap(), ["4"]);
+    assert_eq!(values(xml, "//@b[. > 2]").unwrap(), ["3", "5"]);
+    assert_eq!(one(xml, "count(//@*)"), one(xml, "count(/descendant-or-self::node()/attribute::*)"));
+    // From element context nodes, nested ones included: each attribute once.
+    assert_eq!(values(xml, "//s//@b").unwrap(), ["2", "3"]);
+    assert_eq!(values(xml, "(//s)[2]//@*").unwrap(), ["3", "4"]);
+    assert_eq!(values(xml, "//u//@b").unwrap(), ["5"]);
+    assert_eq!(values(xml, "/r/s//@b").unwrap(), ["2", "3"]);
+}
