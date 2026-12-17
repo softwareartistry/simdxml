@@ -23,15 +23,26 @@ use crate::error::{Result, SimdXmlError};
 use crate::index::{TagType, TextRange, XmlIndex};
 use memchr::memchr;
 
+/// Capacity for the tag and text vectors: the tags in the first 4 KiB scaled to the whole input,
+/// plus an eighth, and as many text nodes as tags (an indented document has whitespace between
+/// every two tags). The fixed guess of one tag per 128 bytes and half as many text nodes was 2.6
+/// and 5 times too small on C-CDA documents (49 bytes a tag), so every parse regrew its vectors.
+fn estimate_capacity(input: &[u8]) -> (usize, usize) {
+    let sample = &input[..input.len().min(4096)];
+    let tags_in_sample = memchr::memchr_iter(b'<', sample).count().max(1);
+    let bytes_per_tag = (sample.len() / tags_in_sample).max(1);
+    let tags = input.len() / bytes_per_tag;
+    let tags = tags + tags / 8;
+    (tags, tags)
+}
+
 /// Build an [`XmlIndex`] from XML bytes using memchr-based scanning.
 /// Uses SIMD-accelerated byte scanning (via memchr) for finding structural
 /// characters, with sequential processing for tag classification and index building.
 /// Phase 2 replaces this with SIMD for the structural character detection.
 pub fn parse_scalar<'a>(input: &'a [u8]) -> Result<XmlIndex<'a>> {
-    // Estimate tag count: ~1 tag per 100-200 bytes for typical XML.
     // Pre-allocating avoids repeated Vec reallocation during parsing.
-    let est_tags = input.len() / 128;
-    let est_text = est_tags / 2;
+    let (est_tags, est_text) = estimate_capacity(input);
 
     let mut index = XmlIndex {
         input,
@@ -292,8 +303,7 @@ pub fn parse_scalar<'a>(input: &'a [u8]) -> Result<XmlIndex<'a>> {
 /// Stage 2 walks the bitmasks to build the structural index.
 pub fn parse_two_stage<'a>(input: &'a [u8]) -> Result<XmlIndex<'a>> {
     let structural = crate::simd::classify_structural(input);
-    let est_tags = input.len() / 128;
-    let est_text = est_tags / 2;
+    let (est_tags, est_text) = estimate_capacity(input);
 
     let mut index = XmlIndex {
         input,
