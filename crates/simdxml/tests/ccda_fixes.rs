@@ -30,6 +30,24 @@ fn one(xml: &str, xpath: &str) -> String {
     v.into_iter().next().unwrap()
 }
 
+/// A path's string-values evaluated three ways: with no index built beyond the parse (as
+/// xpath() and eval_expr() run), with the child and close-tag indices, and with the tag-name index
+/// too. Asserts that all three agree.
+fn every_way(xml: &str, xpath: &str) -> Vec<String> {
+    let strings = |index: &simdxml::XmlIndex, nodes: Vec<simdxml::xpath::XPathNode>| -> Vec<String> {
+        nodes.iter().map(|n| node_string_value(index, *n)).collect()
+    };
+    let mut index = simdxml::parse(xml.as_bytes()).unwrap();
+    let bare = strings(&index, index.xpath(xpath).unwrap_or_else(|e| panic!("{xpath}: {e}")));
+    index.ensure_indices();
+    let indexed = strings(&index, index.xpath(xpath).unwrap());
+    index.build_name_index();
+    let named = strings(&index, index.xpath(xpath).unwrap());
+    assert_eq!(bare, indexed, "{xpath}: without indices / with them");
+    assert_eq!(indexed, named, "{xpath}: without the name index / with it");
+    bare
+}
+
 // --- Entity and character references in attribute values are decoded wherever XPath reads them.
 
 const AMP: &str = r#"<r><v displayName="Rash &amp; hives" note="a&#10;b&#9;c &quot;q&quot; &lt;x&gt;"/></r>"#;
@@ -81,6 +99,47 @@ fn filter_as_function_argument() {
 fn filter_forms_that_already_worked() {
     assert_eq!(values(CODES, "(//c)[2]").unwrap().len(), 1);
     assert_eq!(values(CODES, "(//e)/c/@code").unwrap(), ["1", "2", "3"]);
+}
+
+// --- On preceding and preceding-sibling, position 1 is the nearest node; a step's result is in
+// document order.
+
+const SIBS: &str = "<r><a/><b/><c/></r>";
+
+#[test]
+fn reverse_axis_positions_count_from_the_context_node() {
+    assert_eq!(one(SIBS, "name(/r/c/preceding-sibling::*[1])"), "b");
+    assert_eq!(one(SIBS, "name(/r/c/preceding-sibling::*[last()])"), "a");
+    assert_eq!(one(SIBS, "name(/r/c/preceding::*[1])"), "b");
+    assert_eq!(one(SIBS, "name(/r/c/preceding::*[2])"), "a");
+    assert_eq!(one("<r><m><x/></m></r>", "name(/r/m/x/ancestor::*[1])"), "m");
+    // the same with no index built, where the siblings are found by a scan of the tags
+    let xml = r#"<r><a n="1"/><b n="2"/><c n="3"/></r>"#;
+    assert_eq!(every_way(xml, "/r/c/preceding-sibling::*[1]/@n"), ["2"]);
+    assert_eq!(every_way(xml, "/r/c/preceding-sibling::*[last()]/@n"), ["1"]);
+    assert_eq!(every_way(xml, "/r/c/preceding-sibling::*/@n"), ["1", "2"]);
+}
+
+#[test]
+fn reverse_axis_results_are_in_document_order() {
+    let names = |xml: &str, xpath: &str| {
+        let mut index = simdxml::parse(xml.as_bytes()).unwrap();
+        match index.eval(xpath).unwrap() {
+            XPathResult::NodeSet(nodes) => nodes
+                .iter()
+                .map(|n| match n {
+                    simdxml::xpath::XPathNode::Element(i) => index.tag_name(*i).to_string(),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(names("<r><m><x/></m></r>", "/r/m/x/ancestor::*"), ["r", "m"]);
+    assert_eq!(names(SIBS, "/r/c/preceding-sibling::*"), ["a", "b"]);
+    assert_eq!(names(SIBS, "/r/c/preceding-sibling::*[position() <= 2]"), ["a", "b"]);
+    // a parenthesised node-set is filtered in document order, not the axis's
+    assert_eq!(one(SIBS, "name((/r/c/preceding-sibling::*)[1])"), "a");
 }
 
 // --- A call to a function XPath 1.0 does not define is an error when the expression is parsed.

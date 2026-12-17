@@ -688,9 +688,23 @@ fn eval_step<'a>(
                 .collect()
         };
 
+        // A predicate's positions follow the axis's direction (XPath 1.0 section 2.4): on a reverse
+        // axis position 1 is the node nearest the context node. The ancestor axes are collected
+        // nearest first already; preceding and preceding-sibling come in document order, so they
+        // are turned around for the predicates.
+        let reverse = matches!(step.axis, Axis::Preceding | Axis::PrecedingSibling);
+        if reverse && !step.predicates.is_empty() {
+            matched.reverse();
+        }
+
         // Apply predicates per-context-node
         for pred in &step.predicates {
             matched = apply_predicate(index, &matched, pred)?;
+        }
+
+        // The step's result is a node-set, in document order whatever the axis's direction.
+        if reverse || matches!(step.axis, Axis::Ancestor | Axis::AncestorOrSelf) {
+            sort_doc_order(index, &mut matched);
         }
 
         result.extend(matched);
@@ -1980,8 +1994,10 @@ fn eval_preceding_sibling_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNo
         }
         sort_doc_order(index, &mut result);
     } else {
+        // In document order, as the indexed branch above: eval_step turns a reverse axis around
+        // for its predicates.
         let depth = index.depths[idx];
-        for i in (0..idx).rev() {
+        for i in 0..idx {
             if index.parents[i] == parent_tag
                 && index.depths[i] == depth
                 && is_node_tag(index.tag_types[i])
