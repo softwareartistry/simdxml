@@ -331,3 +331,14 @@ fn descendant_attributes() {
     assert_eq!(values(xml, "//u//@b").unwrap(), ["5"]);
     assert_eq!(values(xml, "/r/s//@b").unwrap(), ["2", "3"]);
 }
+
+// --- //text() and //node() under an element include the element's own text, in document order.
+
+#[test]
+fn descendant_text_includes_the_context_elements_own_text() {
+    let xml = "<r><s b='1'><s b='2'>t<!--c--></s>u</s></r>";
+    assert_eq!(values(xml, "/r/s//text()").unwrap(), ["t", "u"]);
+    assert_eq!(values(xml, "/r/s//node()").unwrap(), ["t", "t", "c", "u"]);
+    assert_eq!(one(xml, "count(/r/s//node())"), "4");
+    assert_eq!(values(xml, "(//s)[2]//text()").unwrap(), ["t"]);
+}

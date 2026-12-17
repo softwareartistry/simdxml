@@ -453,6 +453,12 @@ fn eval_fused_descendant_child(
             }
             _ => continue,
         };
+        // Text nodes are the children of a tag in the scan, or of the context element itself:
+        // its own text is a child of a node in descendant-or-self (itself).
+        let text_parents_from = match ctx_node {
+            XPathNode::Element(idx) if idx != DOC_ROOT => idx,
+            _ => scan_start,
+        };
 
         // Single scan: push directly to result (no predicates in fused path)
         match &child_step.node_test {
@@ -479,7 +485,7 @@ fn eval_fused_descendant_child(
             NodeTest::Text => {
                 for (ti, range) in index.text_ranges.iter().enumerate() {
                     let p = range.parent_tag as usize;
-                    if p >= scan_start && p < scan_end {
+                    if p >= text_parents_from && p < scan_end {
                         result.push(XPathNode::Text(ti));
                     }
                 }
@@ -493,6 +499,7 @@ fn eval_fused_descendant_child(
                 }
             }
             NodeTest::Node => {
+                let from = result.len();
                 for j in scan_start..scan_end {
                     if is_node_tag(index.tag_types[j]) {
                         result.push(XPathNode::Element(j));
@@ -500,10 +507,12 @@ fn eval_fused_descendant_child(
                 }
                 for (ti, range) in index.text_ranges.iter().enumerate() {
                     let p = range.parent_tag as usize;
-                    if p >= scan_start && p < scan_end {
+                    if p >= text_parents_from && p < scan_end {
                         result.push(XPathNode::Text(ti));
                     }
                 }
+                // Tags and text were collected apart: put this context node's share in order.
+                result[from..].sort_by_key(|n| node_doc_pos(index, n));
             }
             NodeTest::Comment => {
                 for j in scan_start..scan_end {
