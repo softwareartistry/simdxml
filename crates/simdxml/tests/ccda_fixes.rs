@@ -411,3 +411,37 @@ fn attribute_names_inside_other_values_are_not_attributes() {
     assert_eq!(values(xml, "//obs[contains(@code, '7')]/@note").unwrap(), ["see code='5' here"]);
     assert_eq!(values(xml, "//obs[2]/@note").unwrap(), ["code='9'"]);
 }
+
+// --- The namespace axis as XPath 1.0 section 5.4 has it: every namespace in scope, inherited, the
+// default one unless undeclared with xmlns="", and xml; filtered by prefix; string value the URI,
+// name the prefix. (libxml2 agrees except under xmlns="", where it keeps an empty default.)
+
+#[test]
+fn namespace_axis() {
+    let xml = r#"<C xmlns:xsi="X" xmlns:sdtc="S" xmlns="V" note="xmlns:fake='F'"><p><sdtc:r/><ns2:r xmlns:ns2="S2"/><q xmlns=""><t xml:lang="en"/></q></p></C>"#;
+    const XML: &str = "http://www.w3.org/XML/1998/namespace";
+    assert_eq!(one(xml, "count(/C/namespace::*)"), "4");
+    assert_eq!(one(xml, "count(//p/namespace::*)"), "4");
+    assert_eq!(one(xml, "count(//ns2:r/namespace::*)"), "5");
+    assert_eq!(one(xml, "count(//q/namespace::*)"), "3");
+    assert_eq!(one(xml, "count(//t/namespace::*)"), "3");
+    assert_eq!(one(xml, "count(//namespace::*)"), "23");
+    assert_eq!(one(xml, "count(/C/namespace::node())"), "4");
+    assert_eq!(one(xml, "count(/C/namespace::text())"), "0");
+    assert_eq!(one(xml, "count(/C/namespace::sdtc)"), "1");
+    assert_eq!(one(xml, "count(/C/namespace::fake)"), "0");
+    assert_eq!(values(xml, "string(/C/namespace::sdtc)").unwrap(), ["S"]);
+    assert_eq!(values(xml, "string(/C/namespace::xml)").unwrap(), [XML]);
+    assert_eq!(values(xml, "string(/C/namespace::*[name()=''])").unwrap(), ["V"]);
+    assert_eq!(values(xml, "string(//ns2:r/namespace::ns2)").unwrap(), ["S2"]);
+    assert_eq!(values(xml, "name(/C/namespace::sdtc)").unwrap(), ["sdtc"]);
+    assert_eq!(values(xml, "local-name(/C/namespace::sdtc)").unwrap(), ["sdtc"]);
+    assert_eq!(values(xml, "namespace-uri(/C/namespace::sdtc)").unwrap(), [""]);
+    assert_eq!(one(xml, "count(/C/namespace::*/..)"), "1");
+    assert_eq!(one(xml, "count(/C/namespace::*[. = 'S'])"), "1");
+    assert_eq!(values(xml, "namespace-uri(//t/@xml:lang)").unwrap(), [XML]);
+    // Declarations are not attributes, and names stay as written.
+    assert_eq!(one(xml, "count(/C/@*)"), "1");
+    assert_eq!(values(xml, "namespace-uri(//sdtc:r)").unwrap(), ["S"]);
+    assert_eq!(values(xml, "namespace-uri(//ns2:r)").unwrap(), ["S2"]);
+}

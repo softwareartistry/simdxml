@@ -790,8 +790,9 @@ fn eval_step<'a>(
             Axis::Namespace => eval_namespace_axis(index, node),
         };
 
-        // Filter by node test (skip for attribute/namespace axes which pre-filter)
-        let mut matched: Vec<XPathNode> = if step.axis == Axis::Attribute || step.axis == Axis::Namespace {
+        // Filter by node test (skip for the attribute axis, which pre-filters)
+        // (The namespace axis is filtered here: namespace::sdtc keeps the node whose prefix is sdtc.)
+        let mut matched: Vec<XPathNode> = if step.axis == Axis::Attribute {
             candidates
         } else {
             candidates.into_iter()
@@ -1281,6 +1282,10 @@ fn eval_function(
                     // PI target name
                     Ok(XPathValue::String(index.tag_name(idx).to_string()))
                 }
+                // A namespace node's name is its prefix ("" for the default namespace).
+                Some(XPathNode::Namespace(idx, hash)) => Ok(XPathValue::String(
+                    namespace_node(index, idx, hash).map(|(prefix, _)| prefix.to_string()).unwrap_or_default(),
+                )),
                 _ => Ok(XPathValue::String(String::new())),
             }
         }
@@ -1311,6 +1316,10 @@ fn eval_function(
                     && index.tag_types[idx] == TagType::PI => {
                     Ok(XPathValue::String(index.tag_name(idx).to_string()))
                 }
+                // A namespace node's name is its prefix ("" for the default namespace).
+                Some(XPathNode::Namespace(idx, hash)) => Ok(XPathValue::String(
+                    namespace_node(index, idx, hash).map(|(prefix, _)| prefix.to_string()).unwrap_or_default(),
+                )),
                 _ => Ok(XPathValue::String(String::new())),
             }
         }
@@ -1545,6 +1554,9 @@ fn eval_function(
 /// Resolve a namespace URI by walking ancestors looking for xmlns declarations.
 /// `prefix` is None for default namespace (xmlns="..."), Some("foo") for xmlns:foo="...".
 fn resolve_namespace_uri(index: &XmlIndex, start_idx: usize, prefix: Option<&str>) -> Option<String> {
+    if prefix == Some("xml") {
+        return Some(XML_NAMESPACE.to_string());
+    }
     let attr_name = match prefix {
         Some(p) => format!("xmlns:{}", p),
         None => "xmlns".to_string(),
@@ -1735,6 +1747,10 @@ pub fn node_string_value(index: &XmlIndex, node: XPathNode) -> String {
         }
         XPathNode::Text(idx) => {
             XmlIndex::decode_entities(index.text_content(&index.text_ranges[idx])).into_owned()
+        }
+        // A namespace node's string value is its URI.
+        XPathNode::Namespace(idx, hash) => {
+            namespace_node(index, idx, hash).map(|(_, uri)| uri.into_owned()).unwrap_or_default()
         }
         XPathNode::Attribute(tag_idx, name_hash) => {
             // Find the attribute by matching the name hash against all attrs on this tag
@@ -2360,8 +2376,52 @@ fn eval_attribute_axis(
     }
 }
 
-/// Namespace axis: returns in-scope namespace nodes for an element.
-/// Walks ancestors to collect inherited xmlns: declarations, plus the built-in `xml` namespace.
+/// The namespace URI the `xml` prefix is bound to, in every document, without a declaration.
+const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+
+/// The namespaces in scope on an element, as (prefix, URI), as XPath 1.0 section 5.4 has them: one
+/// per prefix declared on the element or an ancestor, the nearest declaration winning; the default
+/// namespace (prefix "") unless the nearest `xmlns` is empty (`xmlns=""` undeclares it); and `xml`,
+/// always bound. Declarations are read attribute by attribute, never from inside a value.
+fn in_scope_namespaces<'a>(index: &XmlIndex<'a>, idx: usize) -> Vec<(&'a str, std::borrow::Cow<'a, str>)> {
+    let mut found: Vec<(&'a str, std::borrow::Cow<'a, str>)> = Vec::new();
+    let mut cur = idx;
+    loop {
+        if matches!(index.tag_types[cur], TagType::Open | TagType::SelfClose) {
+            for (name, value) in index.attributes(cur) {
+                let prefix = if name == "xmlns" {
+                    ""
+                } else if let Some(prefix) = name.strip_prefix("xmlns:") {
+                    prefix
+                } else {
+                    continue;
+                };
+                if !found.iter().any(|(p, _)| *p == prefix) {
+                    found.push((prefix, XmlIndex::decode_entities(value)));
+                }
+            }
+        }
+        match index.parents[cur] {
+            u32::MAX => break,
+            parent => cur = parent as usize,
+        }
+    }
+    found.retain(|(prefix, uri)| !(prefix.is_empty() && uri.is_empty()));
+    if !found.iter().any(|(p, _)| *p == "xml") {
+        found.push(("xml", std::borrow::Cow::Borrowed(XML_NAMESPACE)));
+    }
+    found
+}
+
+/// The prefix and URI of a namespace node: the in-scope namespace of its element with that prefix.
+fn namespace_node<'a>(index: &XmlIndex<'a>, idx: usize, hash: u64) -> Option<(&'a str, std::borrow::Cow<'a, str>)> {
+    if idx >= index.tag_count() {
+        return None;
+    }
+    in_scope_namespaces(index, idx).into_iter().find(|(prefix, _)| attr_name_hash(prefix) == hash)
+}
+
+/// Namespace axis: a namespace node for each namespace in scope on the element.
 fn eval_namespace_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
     let XPathNode::Element(idx) = node else {
         return vec![];
@@ -2369,33 +2429,9 @@ fn eval_namespace_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
     if idx == DOC_ROOT || idx >= index.tag_count() {
         return vec![];
     }
-
-    // Collect all in-scope namespaces by walking up from this element.
-    // Later declarations override earlier ones (closer ancestor wins).
-    let mut ns_map: Vec<(String, u64)> = Vec::new();
-    let mut seen_prefixes = std::collections::HashSet::new();
-
-    let mut current = Some(idx);
-    while let Some(cur_idx) = current {
-        if cur_idx < index.tag_count()
-            && (index.tag_types[cur_idx] == TagType::Open || index.tag_types[cur_idx] == TagType::SelfClose)
-        {
-            for (prefix, _uri) in index.get_namespace_decls(cur_idx) {
-                if seen_prefixes.insert(prefix.to_string()) {
-                    ns_map.push((prefix.to_string(), attr_name_hash(prefix)));
-                }
-            }
-        }
-        let parent = index.parents[cur_idx];
-        current = if parent != u32::MAX { Some(parent as usize) } else { None };
-    }
-
-    // Note: NOT including the built-in `xml` namespace by default.
-    // Pugixml only returns explicit namespace declarations.
-
-    // Return namespace nodes (owned by this element)
-    ns_map.into_iter()
-        .map(|(_, hash)| XPathNode::Namespace(idx, hash))
+    in_scope_namespaces(index, idx)
+        .into_iter()
+        .map(|(prefix, _)| XPathNode::Namespace(idx, attr_name_hash(prefix)))
         .collect()
 }
 
