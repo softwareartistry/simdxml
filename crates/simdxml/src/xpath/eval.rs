@@ -1453,7 +1453,9 @@ fn compare_values(left: &XPathValue, op: &BinaryOp, right: &XPathValue) -> bool 
     }
 }
 
-fn node_string_value(index: &XmlIndex, node: XPathNode) -> String {
+/// A node's string-value (XPath 1.0 section 5): an element's text with its descendants', a text
+/// node's text, an attribute's value. What `string()` returns and what comparisons compare.
+pub fn node_string_value(index: &XmlIndex, node: XPathNode) -> String {
     match node {
         XPathNode::Element(idx) if idx == DOC_ROOT => {
             // Document root string value = concatenation of all text in the document

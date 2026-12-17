@@ -12,7 +12,7 @@ pub(crate) mod simd_pred;
 
 // Public types and functions
 pub use ast::XPathExpr;
-pub use eval::{eval_standalone_expr, extract_text, StandaloneResult, XPathNode, XPathResult};
+pub use eval::{eval_standalone_expr, extract_text, node_string_value, StandaloneResult, XPathNode, XPathResult};
 
 // Internal functions used by lib.rs and CLI
 // Used internally and by conformance tests
