@@ -59,3 +59,12 @@ fn every_core_function_still_parses() {
         values(xml, xpath).unwrap_or_else(|e| panic!("{xpath}: {e}"));
     }
 }
+
+// --- sum() converts each value with number(): one that is not a number makes the sum NaN.
+
+#[test]
+fn sum_of_a_non_number_is_nan() {
+    assert_eq!(one("<r><n>1</n><n>2.5</n></r>", "sum(//n)"), "3.5");
+    assert_eq!(one("<r><n>1</n><n>x</n></r>", "sum(//n)"), "NaN");
+    assert_eq!(one(r#"<r><q value="1"/><q value="1-2"/></r>"#, "sum(//q/@value)"), "NaN");
+}

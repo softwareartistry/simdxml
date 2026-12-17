@@ -1271,7 +1271,9 @@ fn eval_function(
             if let Some(arg) = args.first() {
                 let nodes = evaluate_in_context(index, node, arg)?;
                 let total: f64 = nodes.iter()
-                    .map(|n| node_string_value(index, *n).parse::<f64>().unwrap_or(0.0))
+                    // XPath 1.0 section 4.4: each node's string-value converted by number(), so a
+                    // value that is not a number makes the sum NaN (it was skipped as 0).
+                    .map(|n| XPathValue::String(node_string_value(index, *n)).as_number())
                     .sum();
                 Ok(XPathValue::Number(total))
             } else {
