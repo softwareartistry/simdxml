@@ -889,7 +889,16 @@ fn apply_predicate<'a>(
             Ok(result)
         }
 
-        _ => Ok(nodes.to_vec()),
+        // A union, a filter or a string: by its boolean value (it kept every node).
+        _ => {
+            let mut result = Vec::new();
+            for (i, &node) in nodes.iter().enumerate() {
+                if predicate_truth(index, node, pred, i + 1, nodes.len())? {
+                    result.push(node);
+                }
+            }
+            Ok(result)
+        }
     }
 }
 
@@ -927,6 +936,35 @@ impl XPathValue {
     }
 }
 
+/// Whether an expression's value is a node-set: a path, a union, a filter, or `id()`.
+fn is_nodeset_expr(expr: &XPathExpr) -> bool {
+    match expr {
+        XPathExpr::LocationPath(_)
+        | XPathExpr::Union(_)
+        | XPathExpr::FilterPath(..)
+        | XPathExpr::GlobalFilter(..) => true,
+        XPathExpr::FunctionCall(name, _) => name == "id",
+        _ => false,
+    }
+}
+
+/// An expression's boolean value (XPath 1.0 section 4.3, `boolean()`): a node-set is true when it is
+/// not empty, whatever its nodes' text, so `[code and value]` holds for `<code code="1"/><value/>`.
+/// (`eval_predicate_value` gives a node-set as its first node's string, which is "" for those.)
+fn predicate_truth(
+    index: &XmlIndex,
+    node: XPathNode,
+    expr: &XPathExpr,
+    position: usize,
+    size: usize,
+) -> Result<bool> {
+    if is_nodeset_expr(expr) {
+        Ok(!evaluate_in_context(index, node, expr)?.is_empty())
+    } else {
+        Ok(eval_predicate_value(index, node, expr, position, size)?.is_truthy())
+    }
+}
+
 fn eval_predicate_value(
     index: &XmlIndex,
     node: XPathNode,
@@ -961,6 +999,15 @@ fn eval_predicate_value(
         XPathExpr::UnaryMinus(inner) => {
             let val = eval_predicate_value(index, node, inner, position, size)?;
             Ok(XPathValue::Number(-val.as_number()))
+        }
+        XPathExpr::BinaryOp(left, op @ (BinaryOp::And | BinaryOp::Or), right) => {
+            // Each operand by its boolean value, the right one only when it can change the answer.
+            let l = predicate_truth(index, node, left, position, size)?;
+            let value = match op {
+                BinaryOp::And => l && predicate_truth(index, node, right, position, size)?,
+                _ => l || predicate_truth(index, node, right, position, size)?,
+            };
+            Ok(XPathValue::Boolean(value))
         }
         XPathExpr::BinaryOp(left, op, right) => {
             // For comparison operators with LocationPath operands, implement
@@ -1107,13 +1154,7 @@ fn eval_function(
                 // For LocationPath arguments (e.g., not(@x)), check node-set existence
                 // rather than string truthiness. XPath 1.0 §4.3: boolean(node-set) is
                 // true iff the node-set is non-empty.
-                if let XPathExpr::LocationPath(_) = arg {
-                    let nodes = evaluate_in_context(index, node, arg)?;
-                    Ok(XPathValue::Boolean(nodes.is_empty()))
-                } else {
-                    let val = eval_predicate_value(index, node, arg, position, size)?;
-                    Ok(XPathValue::Boolean(!val.is_truthy()))
-                }
+                Ok(XPathValue::Boolean(!predicate_truth(index, node, arg, position, size)?))
             } else {
                 Ok(XPathValue::Boolean(true))
             }
@@ -1339,14 +1380,7 @@ fn eval_function(
         }
         "boolean" => {
             if let Some(arg) = args.first() {
-                // For LocationPath arguments, check node-set non-emptiness
-                if let XPathExpr::LocationPath(_) = arg {
-                    let nodes = evaluate_in_context(index, node, arg)?;
-                    Ok(XPathValue::Boolean(!nodes.is_empty()))
-                } else {
-                    let val = eval_predicate_value(index, node, arg, position, size)?;
-                    Ok(XPathValue::Boolean(val.is_truthy()))
-                }
+                Ok(XPathValue::Boolean(predicate_truth(index, node, arg, position, size)?))
             } else {
                 Ok(XPathValue::Boolean(false))
             }

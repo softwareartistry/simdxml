@@ -221,3 +221,24 @@ fn prefixed_and_wildcard_attributes_in_predicates() {
     assert_eq!(one(xml, "count(//*[@xsi:type='CD'])"), "1");
     assert_eq!(one(xml, "count(//value[@xsi:type='PQ'])"), "1");
 }
+
+// --- A node-set in a comparison matches when any of its nodes does; in and/or, not() and
+// boolean() it is true when it is not empty, whatever its text.
+
+const OBS: &str = r#"<r><o><code code="A"/><code code="B"/><value/><statusCode/></o><o><code code="C"/></o></r>"#;
+
+#[test]
+fn empty_elements_count_as_present() {
+    assert_eq!(one(OBS, "count(//o[code and value])"), "1");
+    assert_eq!(one(OBS, "count(//o[code and value and statusCode])"), "1"); // nested: was 0
+    assert_eq!(one(OBS, "count(//o[(code and value) or @x])"), "1");
+    assert_eq!(one(OBS, "count(//o[not(value)])"), "1");
+}
+
+#[test]
+fn unions_and_filters_as_booleans() {
+    assert_eq!(one(OBS, "count(//o[(code)[2]])"), "1"); // kept every node
+    assert_eq!(one(OBS, "count(//o[code[2] | value])"), "1");
+    assert_eq!(one(OBS, "count(//o[not(code | value)])"), "0");
+    assert_eq!(one(OBS, "count(//o[boolean(code[1] | statusCode)])"), "2");
+}
