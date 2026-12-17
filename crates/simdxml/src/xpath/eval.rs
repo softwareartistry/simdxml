@@ -555,6 +555,7 @@ fn eval_fused_descendant_child_with_preds(
         NodeTest::Name(_) => extract_simple_attr_eq(&child_step.predicates),
         _ => None,
     };
+    let grouped = child_step.predicates.iter().any(may_depend_on_position);
 
     for &ctx_node in context {
         let (scan_start, scan_end) = match ctx_node {
@@ -626,6 +627,19 @@ fn eval_fused_descendant_child_with_preds(
             }
         }
 
+        // Without a positional predicate each node is kept or dropped on its own: no grouping.
+        if !grouped {
+            let mut kept = all_matches;
+            for (pi, pred) in child_step.predicates.iter().enumerate() {
+                if inline_attr_pred.as_ref().is_some_and(|(_, _, idx)| *idx == pi) {
+                    continue;
+                }
+                kept = apply_predicate(index, &kept, pred)?;
+            }
+            result.extend(kept);
+            continue;
+        }
+
         // Group by parent, apply predicates per group.
         // (XPath //p[1] means "first p child of EACH parent")
         // Must handle non-consecutive same-parent elements (e.g., <a><p/><b><p/></b><p/></a>
@@ -651,10 +665,51 @@ fn eval_fused_descendant_child_with_preds(
         }
     }
 
-    // Always sort — HashMap grouping doesn't preserve document order
-    dedup_nodes(&mut result);
-    sort_doc_order(index, &mut result);
+    // HashMap grouping doesn't preserve document order, and the scans of several context nodes can
+    // overlap. One context node's scan is already unique and in document order.
+    if grouped || context.len() > 1 {
+        dedup_nodes(&mut result);
+        sort_doc_order(index, &mut result);
+    }
     Ok(result)
+}
+
+/// Whether a predicate's truth can depend on a node's position among the nodes it filters: a number
+/// (`[2]`, `[last()]`, `[count(x)]` select by position), or anything that calls `position()` or
+/// `last()`. Any other predicate is decided by each node alone, so they need not be grouped by
+/// parent first.
+fn may_depend_on_position(pred: &XPathExpr) -> bool {
+    fn calls_position(e: &XPathExpr) -> bool {
+        let in_steps = |steps: &[Step]| steps.iter().flat_map(|s| &s.predicates).any(calls_position);
+        match e {
+            XPathExpr::FunctionCall(name, args) => {
+                name == "position" || name == "last" || args.iter().any(calls_position)
+            }
+            XPathExpr::BinaryOp(l, _, r) => calls_position(l) || calls_position(r),
+            XPathExpr::UnaryMinus(e) => calls_position(e),
+            XPathExpr::Union(es) => es.iter().any(calls_position),
+            XPathExpr::FilterPath(e, steps) => calls_position(e) || in_steps(steps),
+            XPathExpr::GlobalFilter(e, preds) => calls_position(e) || preds.iter().any(calls_position),
+            XPathExpr::LocationPath(path) => in_steps(&path.steps),
+            XPathExpr::StringLiteral(_) | XPathExpr::NumberLiteral(_) => false,
+        }
+    }
+    let boolean = match pred {
+        XPathExpr::BinaryOp(_, op, _) => {
+            !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod)
+        }
+        XPathExpr::LocationPath(_)
+        | XPathExpr::Union(_)
+        | XPathExpr::FilterPath(..)
+        | XPathExpr::GlobalFilter(..)
+        | XPathExpr::StringLiteral(_) => true,
+        XPathExpr::FunctionCall(name, _) => matches!(
+            name.as_str(),
+            "not" | "boolean" | "true" | "false" | "contains" | "starts-with" | "lang"
+        ),
+        XPathExpr::NumberLiteral(_) | XPathExpr::UnaryMinus(_) => false,
+    };
+    !boolean || calls_position(pred)
 }
 
 fn eval_step<'a>(

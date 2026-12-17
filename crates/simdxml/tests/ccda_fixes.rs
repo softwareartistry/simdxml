@@ -258,3 +258,22 @@ fn unions_and_filters_as_booleans() {
     assert_eq!(one(OBS, "count(//o[not(code | value)])"), "0");
     assert_eq!(one(OBS, "count(//o[boolean(code[1] | statusCode)])"), "2");
 }
+
+// --- //name[pred] groups the matches by parent only when a predicate can depend on position;
+// either way the answers are XPath 1.0's, in document order.
+
+#[test]
+fn descendant_predicates_with_and_without_positions() {
+    let xml = r#"<r><o><c a="1"/><c a="2"/></o><o><c a="3"/><c/></o></r>"#;
+    // positional: per parent
+    assert_eq!(values(xml, "//c[1]/@a").unwrap(), ["1", "3"]);
+    assert_eq!(values(xml, "//c[@a][2]/@a").unwrap(), ["2"]);
+    assert_eq!(values(xml, "//c[last()]/@a").unwrap(), ["2"]);
+    assert_eq!(values(xml, "//c[position()=2]/@a").unwrap(), ["2"]);
+    assert_eq!(values(xml, "//c[count(../c)][@a]/@a").unwrap(), ["2"]); // a number: position 2
+    // not positional: each node alone
+    assert_eq!(values(xml, "//*[@a]/@a").unwrap(), ["1", "2", "3"]);
+    assert_eq!(values(xml, "//c[@a != '2']/@a").unwrap(), ["1", "3"]);
+    // several context nodes whose scans overlap
+    assert_eq!(values(xml, "//*//c[@a]/@a").unwrap(), ["1", "2", "3"]);
+}
