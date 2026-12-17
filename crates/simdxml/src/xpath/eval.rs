@@ -662,6 +662,12 @@ fn eval_fused_descendant_child_with_preds(
                     }
                 }
             }
+            // text() and node() find text nodes, which the tag scan below cannot: take the nodes
+            // from the scan without predicates and apply the predicates here.
+            NodeTest::Text | NodeTest::Node => {
+                let bare = Step { predicates: Vec::new(), ..child_step.clone() };
+                all_matches = eval_fused_descendant_child(index, &[ctx_node], &bare)?;
+            }
             _ => {
                 for j in scan_start..scan_end {
                     if matches_node_test(index, XPathNode::Element(j), &child_step.node_test) {
@@ -693,6 +699,7 @@ fn eval_fused_descendant_child_with_preds(
         for &m in &all_matches {
             let parent = match m {
                 XPathNode::Element(idx) if idx < index.tag_count() => index.parents[idx],
+                XPathNode::Text(idx) => index.text_ranges[idx].parent_tag,
                 _ => u32::MAX,
             };
             parent_groups.entry(parent).or_default().push(m);

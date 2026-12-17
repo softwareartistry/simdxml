@@ -357,3 +357,17 @@ fn descendant_predicates_leave_out_the_context_element() {
     assert_eq!(every_way(xml, "//b//b[@n]/@n"), ["3"]);
     assert!(every_way(xml, "//comment()//b[@n]").is_empty());
 }
+
+// --- Predicates on //text() and //node(): text nodes are candidates, close tags are not.
+
+#[test]
+fn predicates_on_descendant_text_and_nodes() {
+    let xml = "<r><s>Blood x<!--c--></s><s>y<b/>Blood z</s></r>";
+    assert_eq!(values(xml, "//text()[contains(., 'Blood')]").unwrap(), ["Blood x", "Blood z"]);
+    assert_eq!(values(xml, "//text()[1]").unwrap(), ["Blood x", "y"]);
+    assert_eq!(values(xml, "//s//text()[last()]").unwrap(), ["Blood x", "Blood z"]);
+    assert_eq!(one(xml, "count(//node()[true()])"), one(xml, "count(//node())"));
+    assert_eq!(one(xml, "count(//node()[true()])"), "8");
+    assert_eq!(values(xml, "//s//node()[2]").unwrap(), ["c", ""]);
+    assert_eq!(values(xml, "name(//text()[. = 'y']/..)").unwrap(), ["s"]);
+}
