@@ -95,10 +95,11 @@ impl<'a> XmlIndex<'a> {
                     if attr_name_end > attr_name_start {
                         let abs_start = start + attr_name_start;
                         let abs_end = start + attr_name_end;
-                        if let Ok(name) = std::str::from_utf8(&self.input[abs_start..abs_end]) {
-                            if !name.starts_with("xmlns") {
-                                result.push(name);
-                            }
+                        // Safety: the input is valid UTF-8 (as everywhere in the index, attributes()
+                        // included) and the name is cut at ASCII bytes, so on char boundaries.
+                        let name = unsafe { std::str::from_utf8_unchecked(&self.input[abs_start..abs_end]) };
+                        if !name.starts_with("xmlns") {
+                            result.push(name);
                         }
                     }
                 } else {
