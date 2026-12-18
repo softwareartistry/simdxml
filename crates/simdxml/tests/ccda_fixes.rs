@@ -561,3 +561,15 @@ fn sibling_axes_list_every_node_kind() {
         assert_eq!(every_way(AXES, xpath), *expected, "{xpath}");
     }
 }
+
+// --- A comment has no descendants: the descendant axes from one stop at the comment (they used to
+// run to the end of the document, the nodes after it counted as below it).
+
+#[test]
+fn comments_have_no_descendants() {
+    let xml = "<r><c><a><b/><!--k--><b><b/></b>t</a></c></r>";
+    assert_eq!(one(xml, "count(//descendant::b[2])"), "1");
+    assert!(every_way(xml, "//comment()/descendant::node()").is_empty());
+    assert_eq!(every_way(xml, "//comment()/descendant-or-self::node()"), ["k"]);
+    assert_eq!(one(xml, "count(//comment()/descendant::text())"), "0");
+}

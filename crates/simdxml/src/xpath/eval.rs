@@ -2050,7 +2050,8 @@ fn eval_descendant_axis(index: &XmlIndex, node: XPathNode, include_self: bool) -
         items.push((index.tag_starts[start_idx], node));
     }
 
-    let close_idx = index.matching_close(start_idx).unwrap_or(index.tag_count());
+    // A comment or PI has no close tag and nothing below it: an empty range, as a self-closing tag.
+    let close_idx = index.matching_close(start_idx).unwrap_or(start_idx);
     for i in (start_idx + 1)..close_idx {
         if is_node_tag(index.tag_types[i]) {
             items.push((index.tag_starts[i], XPathNode::Element(i)));
