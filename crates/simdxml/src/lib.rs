@@ -325,7 +325,7 @@ impl<'a> XmlIndex<'a> {
     }
 
     /// Check if an expression needs CSR indices (multi-step paths use child axis).
-    fn needs_indices(expr: &xpath::XPathExpr) -> bool {
+    pub(crate) fn needs_indices(expr: &xpath::XPathExpr) -> bool {
         use xpath::ast::{Axis, NodeTest};
         match expr {
             xpath::XPathExpr::LocationPath(path) => {
@@ -361,6 +361,9 @@ impl<'a> XmlIndex<'a> {
                 Self::needs_indices(inner) || preds.iter().any(Self::predicate_needs_indices)
             }
             xpath::XPathExpr::FunctionCall(_, args) => args.iter().any(Self::needs_indices),
+            // An operator's operands are evaluated as expressions of their own.
+            xpath::XPathExpr::BinaryOp(l, _, r) => Self::needs_indices(l) || Self::needs_indices(r),
+            xpath::XPathExpr::UnaryMinus(e) => Self::needs_indices(e),
             _ => false,
         }
     }

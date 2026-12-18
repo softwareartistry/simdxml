@@ -18,7 +18,7 @@ pub use eval::{eval_standalone_expr, extract_text, node_string_value, Standalone
 // Used internally and by conformance tests
 #[doc(hidden)]
 pub use eval::{evaluate, evaluate_from_context};
-pub(crate) use eval::{eval_text, eval_expr_with_doc, eval_expr_with_context, eval_xpath, into_node_set};
+pub(crate) use eval::{eval_text, eval_expr_with_doc, eval_expr_with_context, eval_xpath, eval_xpath_from, into_node_set};
 #[doc(hidden)]
 pub use parser::parse_xpath;
 
@@ -42,15 +42,42 @@ pub struct CompiledXPath {
 }
 
 impl CompiledXPath {
-    /// Compile an XPath expression.
+    /// Compile an XPath expression: a path, or any XPath 1.0 expression, operators included
+    /// (`count(//entry) > 1`), which [`eval_value`](Self::eval_value) evaluates.
     pub fn compile(xpath: &str) -> Result<Self> {
-        let expr = parse_xpath(xpath)?;
+        // Paths as parse_xpath reads them, as before; the full grammar for what it does not take.
+        // When neither takes it, the path parser's error says where it stopped, unless the full
+        // grammar found an unknown function (`foo(//a) > 1`).
+        let expr = parse_xpath(xpath).or_else(|path_error| {
+            parser::parse_xpath_predicate_expr(xpath).map_err(|error| {
+                if error.to_string().contains("Unknown function") { error } else { path_error }
+            })
+        })?;
         Ok(Self { expr })
     }
 
     /// Evaluate and return matching nodes.
     pub fn eval<'a>(&self, index: &'a XmlIndex<'a>) -> Result<Vec<XPathNode>> {
         evaluate(index, &self.expr)
+    }
+
+    /// Evaluate with the document root as the context node, whatever the expression's type: a
+    /// node-set for a path, a union, a filter or `id()`, else its number, string or boolean.
+    pub fn eval_value(&self, index: &XmlIndex) -> Result<XPathResult> {
+        eval_xpath(index, &self.expr)
+    }
+
+    /// Evaluate with `node` as the context node, as [`eval_value`](Self::eval_value) does from the
+    /// root: a relative path starts at `node` (`.//code/@code`), an absolute one at the root, and
+    /// `position()` and `last()` are 1.
+    pub fn eval_from(&self, index: &XmlIndex, node: XPathNode) -> Result<XPathResult> {
+        eval_xpath_from(index, &self.expr, node)
+    }
+
+    /// Whether evaluating this reads the child and close-tag indices that
+    /// [`XmlIndex::ensure_indices`] builds. Without them it gives the same answer, more slowly.
+    pub fn needs_indices(&self) -> bool {
+        XmlIndex::needs_indices(&self.expr)
     }
 
     /// Evaluate and return text content of matching nodes.

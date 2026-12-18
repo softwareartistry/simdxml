@@ -208,6 +208,29 @@ pub fn eval_xpath(index: &XmlIndex, expr: &XPathExpr) -> Result<XPathResult> {
     })
 }
 
+/// Evaluate any XPath expression with `context` as the context node: a node-set for a path, a
+/// union, a filter or `id()` (relative paths start at `context`), else its number, string or
+/// boolean. The context position and size are 1.
+pub fn eval_xpath_from(index: &XmlIndex, expr: &XPathExpr, context: XPathNode) -> Result<XPathResult> {
+    match expr {
+        XPathExpr::LocationPath(_)
+        | XPathExpr::Union(_)
+        | XPathExpr::FilterPath(_, _)
+        | XPathExpr::GlobalFilter(_, _) => {
+            return Ok(XPathResult::NodeSet(evaluate_from_context(index, expr, context)?));
+        }
+        XPathExpr::FunctionCall(name, _) if name == "id" => {
+            return Ok(XPathResult::NodeSet(evaluate(index, expr)?));
+        }
+        _ => {}
+    }
+    Ok(match eval_predicate_value(index, context, expr, 1, 1)? {
+        XPathValue::Number(n) => XPathResult::Number(n),
+        XPathValue::String(s) => XPathResult::String(s),
+        XPathValue::Boolean(b) => XPathResult::Boolean(b),
+    })
+}
+
 /// Evaluate an XPath expression against an XmlIndex.
 pub fn evaluate<'a>(
     index: &'a XmlIndex<'a>,

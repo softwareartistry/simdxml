@@ -604,3 +604,66 @@ fn strings_convert_to_numbers_as_xpath_writes_them() {
     assert_eq!(one(xml, "count(//v[@n > 1])"), "1");
     assert_eq!(one(xml, "string(sum(//v[@n = 7]/@n))"), "7");
 }
+
+// --- A compiled expression gives its value, a node-set or a number, string or boolean, from the
+// root or from any node, and says whether it uses the child and close-tag indices.
+
+#[test]
+fn compiled_expressions_from_the_root_and_from_a_node() {
+    use simdxml::CompiledXPath;
+    let xml = r#"<r><e><c code="1" n="A"/></e><e><c code="2"/><o/><o/></e></r>"#;
+    let index = simdxml::parse(xml.as_bytes()).unwrap();
+    let value = |xpath: &str| CompiledXPath::compile(xpath).unwrap().eval_value(&index).unwrap();
+    let strings = |result: XPathResult| match result {
+        XPathResult::NodeSet(nodes) => nodes.iter().map(|n| node_string_value(&index, *n)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(strings(value("//c/@code")), ["1", "2"]);
+    assert_eq!(strings(value("r/e/c/@code")), ["1", "2"], "a relative path starts at the root");
+    assert!(matches!(value("count(//o)"), XPathResult::Number(n) if n == 2.0));
+    assert!(matches!(value("count(//o) > 1"), XPathResult::Boolean(true)));
+    assert!(matches!(value("string(//c/@n)"), XPathResult::String(s) if s == "A"));
+
+    let entries = strings(value("//e"));
+    assert_eq!(entries.len(), 2);
+    let XPathResult::NodeSet(entries) = value("//e") else { panic!() };
+    let from = |xpath: &str, node| CompiledXPath::compile(xpath).unwrap().eval_from(&index, node).unwrap();
+    assert_eq!(strings(from(".//c/@code", entries[1])), ["2"]);
+    assert_eq!(strings(from("c/@n", entries[0])), ["A"]);
+    assert!(strings(from("c/@n", entries[1])).is_empty());
+    assert_eq!(strings(from("//c/@code", entries[1])), ["1", "2"], "an absolute path ignores the node");
+    assert_eq!(strings(from("../e/c/@code | c/@code", entries[0])), ["1", "2"]);
+    assert_eq!(strings(from("(c | o)[2]", entries[1])), [""]);
+    assert!(matches!(from("count(o)", entries[1]), XPathResult::Number(n) if n == 2.0));
+    assert!(matches!(from("count(o)", entries[0]), XPathResult::Number(n) if n == 0.0));
+    assert!(matches!(from("string(c/@code)", entries[0]), XPathResult::String(s) if s == "1"));
+    assert!(matches!(from("c/@code = '2'", entries[1]), XPathResult::Boolean(true)));
+
+    // the same with the indices built
+    let mut index = simdxml::parse(xml.as_bytes()).unwrap();
+    index.ensure_indices();
+    let XPathResult::NodeSet(entries) = CompiledXPath::compile("//e").unwrap().eval_value(&index).unwrap() else { panic!() };
+    let XPathResult::NodeSet(codes) = CompiledXPath::compile(".//c/@code").unwrap().eval_from(&index, entries[1]).unwrap() else { panic!() };
+    assert_eq!(codes.iter().map(|n| node_string_value(&index, *n)).collect::<Vec<_>>(), ["2"]);
+}
+
+#[test]
+fn compiled_expressions_say_whether_they_use_the_indices() {
+    use simdxml::CompiledXPath;
+    let needs = |xpath: &str| CompiledXPath::compile(xpath).unwrap().needs_indices();
+    assert!(!needs("//code/@code"));
+    assert!(!needs("count(//entry)"));
+    assert!(!needs("//*[@code='x']"));
+    assert!(needs("//section/title"));
+    assert!(needs("count(//section//entry) > 1"), "an operand of an operator counts");
+    assert!(needs("-count(//section/entry)"));
+    assert!(!needs("count(//entry) + 1"));
+}
+
+#[test]
+fn compile_errors_name_what_is_wrong() {
+    let error = |xpath: &str| simdxml::CompiledXPath::compile(xpath).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(error("foo(//a) > 1").contains("Unknown function: foo()"));
+    assert!(error("frobnicate(//a)").contains("Unknown function: frobnicate()"));
+    assert!(error("count(//a) >").contains("trailing input: ' >'"));
+}
