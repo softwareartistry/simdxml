@@ -1053,10 +1053,32 @@ impl XPathValue {
     fn as_number(&self) -> f64 {
         match self {
             XPathValue::Number(n) => *n,
-            XPathValue::String(s) => s.trim().parse().unwrap_or(f64::NAN),
+            XPathValue::String(s) => string_to_number(s),
             XPathValue::Boolean(b) => if *b { 1.0 } else { 0.0 },
         }
     }
+}
+
+/// A string as a number (XPath 1.0 section 4.4): whitespace, an optional minus sign, digits with at
+/// most one decimal point (at least one digit), whitespace; anything else is NaN. Rust's parser
+/// alone would also take exponents, a plus sign, `inf` and `NaN`, and trim more than XPath's four
+/// whitespace characters.
+fn string_to_number(s: &str) -> f64 {
+    let s = s.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let mut points = 0;
+    let mut any_digit = false;
+    for b in digits.bytes() {
+        match b {
+            b'0'..=b'9' => any_digit = true,
+            b'.' => points += 1,
+            _ => return f64::NAN,
+        }
+    }
+    if !any_digit || points > 1 {
+        return f64::NAN;
+    }
+    s.parse().unwrap_or(f64::NAN)
 }
 
 /// Whether an expression's value is a node-set: a path, a union, a filter, or `id()`.

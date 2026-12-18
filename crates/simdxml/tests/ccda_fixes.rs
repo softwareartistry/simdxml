@@ -586,3 +586,21 @@ fn xpath_unions_are_node_sets() {
     assert_eq!(strings, ["t", "1", "t", ""]);
     assert_eq!(every_way(xml, "//text() | //b | //a/@x | //a/@x | /r/a"), ["t", "1", "t", ""]);
 }
+
+// --- A string is a number only as XPath writes one (section 4.4): optional whitespace and minus
+// sign, digits with at most one point, whitespace. Exponents, a plus sign, inf and NaN are NaN.
+
+#[test]
+fn strings_convert_to_numbers_as_xpath_writes_them() {
+    for (text, number) in [
+        ("12", "12"), (" 12.5\n", "12.5"), ("-.5", "-0.5"), ("5.", "5"), ("-0", "0"),
+        ("1e5", "NaN"), ("+1", "NaN"), ("inf", "NaN"), ("NaN", "NaN"), ("infinity", "NaN"),
+        (".", "NaN"), ("", "NaN"), ("--1", "NaN"), ("- 1", "NaN"), ("1.2.3", "NaN"),
+        ("0x10", "NaN"), ("\u{a0}1", "NaN"),
+    ] {
+        assert_eq!(one("<r/>", &format!("string(number('{text}'))")), number, "{text:?}");
+    }
+    let xml = r#"<r><v n="1e5"/><v n="7"/><v n="inf"/></r>"#;
+    assert_eq!(one(xml, "count(//v[@n > 1])"), "1");
+    assert_eq!(one(xml, "string(sum(//v[@n = 7]/@n))"), "7");
+}
