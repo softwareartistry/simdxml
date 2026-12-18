@@ -481,3 +481,22 @@ fn document_order_of_root_and_attributes() {
     assert_eq!(values(xml, "/r/a/b | /r/a/@x").unwrap(), ["v", ""]);
     assert_eq!(one(xml, "count((/r | /)[1]/r)"), "1");
 }
+
+// --- A namespace declaration is no attribute in a predicate either, whichever way the path is
+// evaluated (pugixml and libxml2 agree).
+
+#[test]
+fn namespace_declarations_are_not_attributes_in_predicates() {
+    let xml = r#"<r xmlns="urn:x" xmlns:p="urn:p"><s xmlns="urn:x"/></r>"#;
+    for xpath in [
+        "count(//r[@xmlns='urn:x'])",
+        "count(/r[@xmlns='urn:x'])",
+        "count(//*[@xmlns='urn:x'])",
+        "count(//s['urn:x'=@xmlns])",
+        "count(//r[@xmlns])",
+        "count(//r[@xmlns:p='urn:p'])",
+        "count(//*[@xmlns:p])",
+    ] {
+        assert_eq!(one(xml, xpath), "0", "{xpath}");
+    }
+}

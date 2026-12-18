@@ -2452,6 +2452,10 @@ fn extract_simple_attr_eq(predicates: &[XPathExpr]) -> Option<(String, String, u
                     && path.steps[0].predicates.is_empty()
                 {
                     if let NodeTest::Name(attr_name) = &path.steps[0].node_test {
+                        // xmlns declares a namespace: it is no attribute (single_attribute_name)
+                        if attr_name == "xmlns" {
+                            return None;
+                        }
                         if let XPathExpr::StringLiteral(val) = right.as_ref() {
                             return Some((attr_name.clone(), val.clone(), i));
                         }
@@ -2466,6 +2470,9 @@ fn extract_simple_attr_eq(predicates: &[XPathExpr]) -> Option<(String, String, u
                     && path.steps[0].predicates.is_empty()
                 {
                     if let NodeTest::Name(attr_name) = &path.steps[0].node_test {
+                        if attr_name == "xmlns" {
+                            return None;
+                        }
                         if let XPathExpr::StringLiteral(val) = left.as_ref() {
                             return Some((attr_name.clone(), val.clone(), i));
                         }
