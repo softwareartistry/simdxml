@@ -317,18 +317,7 @@ impl<'a> XmlIndex<'a> {
                 for e in exprs {
                     result.extend(self.eval_with_doc_context(e)?);
                 }
-                // Dedup and sort in document order
-                result.sort_by_key(|n| match n {
-                    xpath::XPathNode::Element(i) => (*i, 0u32),
-                    xpath::XPathNode::Text(i) => (*i, 1),
-                    xpath::XPathNode::Attribute(i, _) => (*i, 2),
-                    xpath::XPathNode::Namespace(i, _) => (*i, 3),
-                });
-                result.dedup_by(|a, b| match (a, b) {
-                    (xpath::XPathNode::Element(i), xpath::XPathNode::Element(j)) => i == j,
-                    (xpath::XPathNode::Text(i), xpath::XPathNode::Text(j)) => i == j,
-                    _ => false,
-                });
+                xpath::into_node_set(self, &mut result);
                 Ok(result)
             }
             _ => xpath::evaluate(self, expr),

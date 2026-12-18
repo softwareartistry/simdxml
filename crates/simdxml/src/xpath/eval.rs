@@ -836,6 +836,12 @@ fn eval_step<'a>(
     Ok(result)
 }
 
+/// Make a list of nodes a node-set: each node once, in document order.
+pub(crate) fn into_node_set(index: &XmlIndex, nodes: &mut Vec<XPathNode>) {
+    dedup_nodes(nodes);
+    sort_doc_order(index, nodes);
+}
+
 fn dedup_nodes(nodes: &mut Vec<XPathNode>) {
     let mut seen = std::collections::HashSet::new();
     nodes.retain(|n| {

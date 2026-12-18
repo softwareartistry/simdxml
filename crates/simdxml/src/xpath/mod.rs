@@ -18,7 +18,7 @@ pub use eval::{eval_standalone_expr, extract_text, node_string_value, Standalone
 // Used internally and by conformance tests
 #[doc(hidden)]
 pub use eval::{evaluate, evaluate_from_context};
-pub(crate) use eval::{eval_text, eval_expr_with_doc, eval_expr_with_context, eval_xpath};
+pub(crate) use eval::{eval_text, eval_expr_with_doc, eval_expr_with_context, eval_xpath, into_node_set};
 #[doc(hidden)]
 pub use parser::parse_xpath;
 

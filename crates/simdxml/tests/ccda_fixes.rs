@@ -573,3 +573,16 @@ fn comments_have_no_descendants() {
     assert_eq!(every_way(xml, "//comment()/descendant-or-self::node()"), ["k"]);
     assert_eq!(one(xml, "count(//comment()/descendant::text())"), "0");
 }
+
+// --- xpath() returns a union as a node-set, as eval() does: duplicates once, in document order
+// (it sorted text nodes by their index among text, against elements by theirs among tags).
+
+#[test]
+fn xpath_unions_are_node_sets() {
+    let xml = r#"<r><a x="1">t</a><b/></r>"#;
+    let index = simdxml::parse(xml.as_bytes()).unwrap();
+    let nodes = index.xpath("//text() | //b | //a/@x | //a/@x | /r/a").unwrap();
+    let strings: Vec<String> = nodes.iter().map(|n| node_string_value(&index, *n)).collect();
+    assert_eq!(strings, ["t", "1", "t", ""]);
+    assert_eq!(every_way(xml, "//text() | //b | //a/@x | //a/@x | /r/a"), ["t", "1", "t", ""]);
+}
