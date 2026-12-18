@@ -667,3 +667,21 @@ fn compile_errors_name_what_is_wrong() {
     assert!(error("frobnicate(//a)").contains("Unknown function: frobnicate()"));
     assert!(error("count(//a) >").contains("trailing input: ' >'"));
 }
+
+/// A name starts with a letter or an underscore (XML 1.0 NameStartChar, as XPath reads names): a
+/// digit, a minus sign or a period starts a number, not an element's name.
+#[test]
+fn numbers_are_not_names() {
+    let index = simdxml::parse(br#"<r><a n="2">5</a></r>"#).unwrap();
+    let value = |xpath: &str| match simdxml::CompiledXPath::compile(xpath).unwrap().eval_value(&index).unwrap() {
+        simdxml::xpath::XPathResult::Number(n) => n.to_string(),
+        other => format!("{other:?}"),
+    };
+    assert_eq!(value("42"), "42");
+    assert_eq!(value("1.5"), "1.5");
+    assert_eq!(value("-1"), "-1");
+    assert_eq!(value(".5"), "0.5");
+    assert_eq!(value("//a + 1"), "6");
+    assert_eq!(value("2 * //a/@n"), "4");
+    assert_eq!(value("count(//_x) + count(//a)"), "1");
+}

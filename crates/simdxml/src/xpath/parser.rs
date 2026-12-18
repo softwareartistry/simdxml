@@ -438,6 +438,9 @@ fn wildcard_test(input: &str) -> IResult<&str, NodeTest> {
         return Ok((rest, NodeTest::Wildcard));
     }
     // prefix:* — namespace wildcard
+    if !input.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        return Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Alpha)));
+    }
     let (rest, prefix) = take_while1(|c: char| c.is_alphanumeric() || c == '-' || c == '_')(input)?;
     let (rest, _) = char(':')(rest)?;
     let (rest, _) = char('*')(rest)?;
@@ -445,6 +448,11 @@ fn wildcard_test(input: &str) -> IResult<&str, NodeTest> {
 }
 
 fn name_test(input: &str) -> IResult<&str, NodeTest> {
+    // A name starts with a letter or an underscore: a digit, '-' or '.' starts a number (`42`,
+    // `-1`, `.5`), which the full grammar reads.
+    if !input.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        return Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Alpha)));
+    }
     let (input, name) = take_while1(|c: char| c.is_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ':')(input)?;
     // Reject axis-like names containing :: (e.g., "child::foo" after @)
     if name.contains("::") {
