@@ -454,3 +454,17 @@ fn namespace_declarations_are_attributes_not_text() {
     let index = simdxml::parse(xml.as_bytes()).unwrap();
     assert_eq!(index.get_namespace_decls(0), [("sdtc", "S"), ("xsi", "X")]);
 }
+
+// --- //x below a self-closing tag, a comment or a PI finds nothing, with or without the tag-name
+// index (which used to panic on the empty range, and a comment used to scan to the end).
+
+#[test]
+fn nothing_below_empty_tags_and_comments() {
+    let xml = r#"<r><b n="1"/><!--c--><p:a/><b n="2"><b n="3"/><p:a n="4"/></b></r>"#;
+    assert_eq!(every_way(xml, "//b//b/@n"), ["3"]);
+    assert_eq!(every_way(xml, "//b//p:a/@n"), ["4"]);
+    assert_eq!(every_way(xml, "//node()//p:a/@n"), ["4"]);
+    assert!(every_way(xml, "//comment()//b").is_empty());
+    assert!(every_way(xml, "//comment()//text()").is_empty());
+    assert!(every_way(xml, "//p:a//b").is_empty());
+}

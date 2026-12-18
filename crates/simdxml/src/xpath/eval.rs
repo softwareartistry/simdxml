@@ -443,13 +443,13 @@ fn eval_fused_descendant_child(
         let (scan_start, scan_end) = match ctx_node {
             XPathNode::Element(DOC_ROOT) => (0, index.tag_count()),
             XPathNode::Element(idx) if idx < index.tag_count() => {
-                let close = index.matching_close(idx).unwrap_or(index.tag_count());
                 // Start from idx+1 to skip the context element itself.
                 // descendant-or-self::node()/child::name finds elements named `name`
                 // that are children of some descendant-or-self node. The context node's
                 // children are found (since self is in desc-or-self), but the context
-                // itself is NOT a child of any node in the set.
-                (idx + 1, close)
+                // itself is NOT a child of any node in the set. A self-closing tag, comment or
+                // PI has nothing below it: an empty range.
+                (idx + 1, index.matching_close(idx).map_or(idx + 1, |close| close.max(idx + 1)))
             }
             _ => continue,
         };
