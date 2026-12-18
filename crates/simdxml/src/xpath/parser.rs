@@ -733,7 +733,19 @@ fn double_quoted_string(input: &str) -> IResult<&str, XPathExpr> {
 }
 
 fn number_literal_expr(input: &str) -> IResult<&str, XPathExpr> {
-    let (input, num_str) = take_while1(|c: char| c.is_ascii_digit() || c == '.')(input)?;
+    // Digits with at most one decimal point (XPath 1.0 Number): a second point is left unread,
+    // so `1.2.3` is an error rather than NaN.
+    let (input, num_str) = {
+        let digits = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        let mut end = digits(input);
+        if input[end..].starts_with('.') {
+            end += 1 + digits(&input[end + 1..]);
+        }
+        if end == 0 {
+            return Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Digit)));
+        }
+        (&input[end..], &input[..end])
+    };
 
     // Must contain at least one digit (reject standalone "." which is self-axis)
     if !num_str.chars().any(|c| c.is_ascii_digit()) {

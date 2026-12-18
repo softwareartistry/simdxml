@@ -685,3 +685,20 @@ fn numbers_are_not_names() {
     assert_eq!(value("2 * //a/@n"), "4");
     assert_eq!(value("count(//_x) + count(//a)"), "1");
 }
+
+/// A number literal has at most one decimal point (XPath 1.0 Number): `1.2.3` is an error, as in
+/// libxml2 and pugixml, never NaN. An exponent is read as libxml2 reads it.
+#[test]
+fn number_literals_have_one_decimal_point() {
+    let index = simdxml::parse(b"<r/>").unwrap();
+    let value = |xpath: &str| match simdxml::CompiledXPath::compile(xpath).map(|c| c.eval_value(&index)) {
+        Ok(Ok(simdxml::xpath::XPathResult::Number(n))) => n.to_string(),
+        Ok(other) => format!("{other:?}"),
+        Err(e) => format!("error: {e}"),
+    };
+    assert!(value("1.2.3").starts_with("error"), "{}", value("1.2.3"));
+    assert!(value("1 + 1..2").starts_with("error"), "{}", value("1 + 1..2"));
+    assert_eq!(value("2."), "2");
+    assert_eq!(value("1e5"), "100000");
+    assert_eq!(value("1 + 1e1"), "11");
+}
