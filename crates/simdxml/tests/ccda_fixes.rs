@@ -468,3 +468,16 @@ fn nothing_below_empty_tags_and_comments() {
     assert!(every_way(xml, "//comment()//text()").is_empty());
     assert!(every_way(xml, "//p:a//b").is_empty());
 }
+
+// --- Document order: the root node first, an element before its namespace nodes and its
+// attributes, and those before its children.
+
+#[test]
+fn document_order_of_root_and_attributes() {
+    let xml = r#"<r><a x="v"><b/></a></r>"#;
+    assert_eq!(one(xml, "name((//b/ancestor::node())[2])"), "r");
+    assert_eq!(values(xml, "/r/a/@x/ancestor-or-self::node()").unwrap(), ["", "", "", "v"]);
+    assert_eq!(values(xml, "/r/a/@x | /r/a").unwrap(), ["", "v"]);
+    assert_eq!(values(xml, "/r/a/b | /r/a/@x").unwrap(), ["v", ""]);
+    assert_eq!(one(xml, "count((/r | /)[1]/r)"), "1");
+}

@@ -826,11 +826,8 @@ fn eval_step<'a>(
     // Skip dedup/sort for single-context-node (already unique and ordered), and for the attribute
     // and self axes from context nodes that are unique and in document order: each node's own
     // attributes lie between it and its first child, so the results cannot repeat or interleave.
-    // (The document root comes first in document order, though node_doc_pos puts it last.)
     let ordered = matches!(step.axis, Axis::Attribute | Axis::SelfAxis)
-        && context.windows(2).all(|w| {
-            matches!(w[0], XPathNode::Element(DOC_ROOT)) || node_doc_pos(index, &w[0]) < node_doc_pos(index, &w[1])
-        });
+        && context.windows(2).all(|w| node_doc_pos(index, &w[0]) < node_doc_pos(index, &w[1]));
     if context.len() > 1 && !ordered {
         dedup_nodes(&mut result);
         sort_doc_order(index, &mut result);
@@ -852,12 +849,16 @@ fn dedup_nodes(nodes: &mut Vec<XPathNode>) {
     });
 }
 
+/// A key that sorts nodes in document order (XPath 1.0 section 5): the root node first, then each
+/// node at the byte where it starts, an element before its namespace nodes and those before its
+/// attributes, which all come before its children (they start after the tag).
 fn node_doc_pos(index: &XmlIndex, node: &XPathNode) -> u64 {
     match node {
-        XPathNode::Element(idx) if *idx < index.tag_count() => index.tag_starts[*idx],
-        XPathNode::Text(idx) if *idx < index.text_ranges.len() => index.text_ranges[*idx].start,
-        XPathNode::Attribute(idx, _) if *idx < index.tag_count() => index.tag_starts[*idx],
-        XPathNode::Namespace(idx, _) if *idx < index.tag_count() => index.tag_starts[*idx],
+        XPathNode::Element(DOC_ROOT) => 0,
+        XPathNode::Element(idx) if *idx < index.tag_count() => index.tag_starts[*idx] * 4 + 1,
+        XPathNode::Text(idx) if *idx < index.text_ranges.len() => index.text_ranges[*idx].start * 4 + 1,
+        XPathNode::Namespace(idx, _) if *idx < index.tag_count() => index.tag_starts[*idx] * 4 + 2,
+        XPathNode::Attribute(idx, _) if *idx < index.tag_count() => index.tag_starts[*idx] * 4 + 3,
         _ => u64::MAX,
     }
 }
