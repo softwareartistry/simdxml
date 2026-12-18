@@ -839,11 +839,13 @@ fn eval_step<'a>(
 fn dedup_nodes(nodes: &mut Vec<XPathNode>) {
     let mut seen = std::collections::HashSet::new();
     nodes.retain(|n| {
-        let key = match n {
-            XPathNode::Element(idx) => (0, *idx),
-            XPathNode::Text(idx) => (1, *idx),
-            XPathNode::Attribute(idx, h) => (2, *idx ^ (*h as usize)),
-            XPathNode::Namespace(idx, h) => (3, *idx ^ (*h as usize)),
+        // The element and the name hash side by side: folded into one number, two attributes of
+        // different elements could share a key and one of them be dropped.
+        let key: (u8, usize, u64) = match n {
+            XPathNode::Element(idx) => (0, *idx, 0),
+            XPathNode::Text(idx) => (1, *idx, 0),
+            XPathNode::Attribute(idx, h) => (2, *idx, *h),
+            XPathNode::Namespace(idx, h) => (3, *idx, *h),
         };
         seen.insert(key)
     });
