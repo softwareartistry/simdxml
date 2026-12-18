@@ -2122,208 +2122,153 @@ fn eval_ancestor_axis(index: &XmlIndex, node: XPathNode, include_self: bool) -> 
     result
 }
 
+/// Tags and text nodes, each list in document order, merged into one list in document order.
+fn merge_doc_order(index: &XmlIndex, tags: &[usize], texts: &[usize]) -> Vec<XPathNode> {
+    let mut result = Vec::with_capacity(tags.len() + texts.len());
+    let (mut i, mut j) = (0, 0);
+    while i < tags.len() || j < texts.len() {
+        let tag_first = j == texts.len()
+            || (i < tags.len() && index.tag_starts[tags[i]] < index.text_ranges[texts[j]].start);
+        if tag_first {
+            result.push(XPathNode::Element(tags[i]));
+            i += 1;
+        } else {
+            result.push(XPathNode::Text(texts[j]));
+            j += 1;
+        }
+    }
+    result
+}
+
+/// The first tag that starts after byte `pos`.
+fn first_tag_after(index: &XmlIndex, pos: u64) -> usize {
+    index.tag_starts.partition_point(|&s| s <= pos)
+}
+
+/// A node's parent and the byte it starts at, for the sibling axes; None for the root, an
+/// attribute or a namespace node, which have no siblings (XPath 1.0 section 2.2).
+fn sibling_anchor(index: &XmlIndex, node: XPathNode) -> Option<(u32, u64)> {
+    match node {
+        XPathNode::Element(i) if i != DOC_ROOT && i < index.tag_count() => {
+            Some((index.parents[i], index.tag_starts[i]))
+        }
+        XPathNode::Text(t) if t < index.text_ranges.len() => {
+            Some((index.text_ranges[t].parent_tag, index.text_ranges[t].start))
+        }
+        _ => None,
+    }
+}
+
+/// The children of `parent` (elements, comments, PIs, text; the root element's siblings when
+/// it is u32::MAX, which has no text) that start after `pos` if `after`, else before it, in
+/// document order. From the child indices when built, else by a scan of the tags and text.
+fn siblings(index: &XmlIndex, parent: u32, pos: u64, after: bool) -> Vec<XPathNode> {
+    let side = |start: u64| if after { start > pos } else { start < pos };
+    let (tags, texts): (Vec<usize>, Vec<usize>) = if index.has_indices() && parent != u32::MAX {
+        let p = parent as usize;
+        (
+            index.child_tag_slice(p).iter().map(|&c| c as usize)
+                .filter(|&c| side(index.tag_starts[c])).collect(),
+            index.child_text_slice(p).iter().map(|&t| t as usize)
+                .filter(|&t| side(index.text_ranges[t].start)).collect(),
+        )
+    } else {
+        let tags = if after { first_tag_after(index, pos)..index.tag_count() } else { 0..first_tag_after(index, pos) };
+        let tags = tags
+            .filter(|&j| index.parents[j] == parent && is_node_tag(index.tag_types[j]) && side(index.tag_starts[j]))
+            .collect();
+        let texts = if parent == u32::MAX {
+            Vec::new()
+        } else {
+            (0..index.text_ranges.len())
+                .filter(|&t| index.text_ranges[t].parent_tag == parent && side(index.text_ranges[t].start))
+                .collect()
+        };
+        (tags, texts)
+    };
+    merge_doc_order(index, &tags, &texts)
+}
+
 fn eval_following_sibling_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
-    let (idx, parent_tag) = match node {
-        XPathNode::Element(i) if i == DOC_ROOT || i >= index.tag_count() => return vec![],
-        XPathNode::Element(i) => (i, index.parents[i]),
-        XPathNode::Text(i) => {
-            let p = index.text_ranges[i].parent_tag;
-            // Return sibling tags and text nodes after this text node
-            let mut result = Vec::new();
-            let my_pos = index.text_ranges[i].start;
-            if p != u32::MAX {
-                let parent_idx = p as usize;
-                // Sibling tags
-                for &child in index.child_tag_slice(parent_idx) {
-                    if index.tag_starts[child as usize] > my_pos {
-                        result.push(XPathNode::Element(child as usize));
-                    }
-                }
-                // Sibling text nodes
-                for &ti in index.child_text_slice(parent_idx) {
-                    if index.text_ranges[ti as usize].start > my_pos {
-                        result.push(XPathNode::Text(ti as usize));
-                    }
-                }
-                sort_doc_order(index, &mut result);
-            }
-            return result;
-        }
-        _ => return vec![],
-    };
-
-    let mut result = Vec::new();
-    // Use CSR if available for element siblings
-    if index.has_indices() && parent_tag != u32::MAX {
-        let parent_idx = parent_tag as usize;
-        for &child in index.child_tag_slice(parent_idx) {
-            if (child as usize) > idx {
-                result.push(XPathNode::Element(child as usize));
-            }
-        }
-        // Include sibling text nodes
-        let my_pos = index.tag_starts[idx];
-        for &ti in index.child_text_slice(parent_idx) {
-            if index.text_ranges[ti as usize].start > my_pos {
-                result.push(XPathNode::Text(ti as usize));
-            }
-        }
-        sort_doc_order(index, &mut result);
-    } else {
-        let depth = index.depths[idx];
-        for i in (idx + 1)..index.tag_count() {
-            if index.parents[i] == parent_tag
-                && index.depths[i] == depth
-                && is_node_tag(index.tag_types[i])
-            {
-                result.push(XPathNode::Element(i));
-            }
-        }
+    match sibling_anchor(index, node) {
+        Some((parent, pos)) => siblings(index, parent, pos, true),
+        None => vec![],
     }
-
-    result
 }
 
+/// In document order, as every axis here: eval_step turns a reverse axis around for its predicates.
 fn eval_preceding_sibling_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
-    let (idx, parent_tag) = match node {
-        XPathNode::Element(i) if i == DOC_ROOT || i >= index.tag_count() => return vec![],
-        XPathNode::Element(i) => (i, index.parents[i]),
-        XPathNode::Text(i) => {
-            let p = index.text_ranges[i].parent_tag;
-            let mut result = Vec::new();
-            let my_pos = index.text_ranges[i].start;
-            if p != u32::MAX {
-                let parent_idx = p as usize;
-                for &child in index.child_tag_slice(parent_idx) {
-                    if index.tag_starts[child as usize] < my_pos {
-                        result.push(XPathNode::Element(child as usize));
-                    }
-                }
-                for &ti in index.child_text_slice(parent_idx) {
-                    if index.text_ranges[ti as usize].start < my_pos {
-                        result.push(XPathNode::Text(ti as usize));
-                    }
-                }
-                sort_doc_order(index, &mut result);
-            }
-            return result;
-        }
-        _ => return vec![],
-    };
-
-    let mut result = Vec::new();
-    if index.has_indices() && parent_tag != u32::MAX {
-        let parent_idx = parent_tag as usize;
-        for &child in index.child_tag_slice(parent_idx) {
-            if (child as usize) < idx {
-                result.push(XPathNode::Element(child as usize));
-            }
-        }
-        let my_pos = index.tag_starts[idx];
-        for &ti in index.child_text_slice(parent_idx) {
-            if index.text_ranges[ti as usize].start < my_pos {
-                result.push(XPathNode::Text(ti as usize));
-            }
-        }
-        sort_doc_order(index, &mut result);
-    } else {
-        // In document order, as the indexed branch above: eval_step turns a reverse axis around
-        // for its predicates.
-        let depth = index.depths[idx];
-        for i in 0..idx {
-            if index.parents[i] == parent_tag
-                && index.depths[i] == depth
-                && is_node_tag(index.tag_types[i])
-            {
-                result.push(XPathNode::Element(i));
-            }
-        }
+    match sibling_anchor(index, node) {
+        Some((parent, pos)) => siblings(index, parent, pos, false),
+        None => vec![],
     }
-
-    result
 }
 
+/// Every element, comment, PI and text node after the end of `node`, in document order: after
+/// an element's close tag, a text node's start, or for an attribute or namespace node its
+/// element's start tag (its element's children follow it).
 fn eval_following_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
-    let is_attr = matches!(node, XPathNode::Attribute(_, _) | XPathNode::Namespace(_, _));
-    let idx = match node {
-        XPathNode::Element(i) => i,
-        XPathNode::Namespace(i, _) | XPathNode::Attribute(i, _) => i,
+    let (first_tag, after) = match node {
+        XPathNode::Element(i) if i != DOC_ROOT && i < index.tag_count() => {
+            let end = index.matching_close(i).unwrap_or(i);
+            (end + 1, index.tag_starts[end])
+        }
+        XPathNode::Attribute(i, _) | XPathNode::Namespace(i, _) if i < index.tag_count() => {
+            (i + 1, index.tag_starts[i])
+        }
+        XPathNode::Text(t) if t < index.text_ranges.len() => {
+            let start = index.text_ranges[t].start;
+            (first_tag_after(index, start), start)
+        }
         _ => return vec![],
     };
-    if idx == DOC_ROOT || idx >= index.tag_count() {
-        return vec![];
-    }
-
-    let close = index.matching_close(idx).unwrap_or(idx);
-    let mut result = Vec::new();
-
-    if is_attr {
-        // For attribute/namespace nodes, following includes the owning element's
-        // children and descendants (attributes precede children in document order),
-        // plus everything after the owning element's subtree.
-        for i in (idx + 1)..index.tag_count() {
-            if is_node_tag(index.tag_types[i]) && index.tag_types[i] != TagType::Close {
-                result.push(XPathNode::Element(i));
-            }
-        }
-        // Also include text nodes
-        for (ti, range) in index.text_ranges.iter().enumerate() {
-            if range.start > index.tag_starts[idx] {
-                result.push(XPathNode::Text(ti));
-            }
-        }
-        sort_doc_order(index, &mut result);
-    } else {
-        for i in (close.saturating_add(1))..index.tag_count() {
-            if index.tag_types[i] == TagType::Open || index.tag_types[i] == TagType::SelfClose {
-                result.push(XPathNode::Element(i));
-            }
-        }
-    }
-
-    result
+    let tags: Vec<usize> = (first_tag..index.tag_count())
+        .filter(|&j| is_node_tag(index.tag_types[j]))
+        .collect();
+    let first_text = index.text_ranges.partition_point(|r| r.start <= after);
+    let texts: Vec<usize> = (first_text..index.text_ranges.len())
+        .filter(|&t| index.text_ranges[t].parent_tag != u32::MAX)
+        .collect();
+    merge_doc_order(index, &tags, &texts)
 }
 
+/// Every element, comment, PI and text node before the start of `node` that is not one of its
+/// ancestors, in document order. An attribute or namespace node starts where its element does,
+/// and that element is its parent.
 fn eval_preceding_axis(index: &XmlIndex, node: XPathNode) -> Vec<XPathNode> {
-    let idx = match node {
-        XPathNode::Element(i) => i,
-        XPathNode::Namespace(i, _) | XPathNode::Attribute(i, _) => i,
+    let (end_tag, before, parent) = match node {
+        XPathNode::Element(i) | XPathNode::Attribute(i, _) | XPathNode::Namespace(i, _)
+            if i != DOC_ROOT && i < index.tag_count() =>
+        {
+            (i, index.tag_starts[i], index.parents[i])
+        }
+        XPathNode::Text(t) if t < index.text_ranges.len() => {
+            let r = &index.text_ranges[t];
+            (first_tag_after(index, r.start), r.start, r.parent_tag)
+        }
         _ => return vec![],
     };
-    if idx == DOC_ROOT || idx >= index.tag_count() {
-        return vec![];
+    // The ancestors in document order, to step over in one pass.
+    let mut ancestors = Vec::new();
+    let mut p = parent;
+    while p != u32::MAX {
+        ancestors.push(p as usize);
+        p = index.parents[p as usize];
     }
-
-    let mut result = Vec::new();
-
-    // Collect in document order: all elements before this one, excluding ancestors.
-    if !index.post_order.is_empty() {
-        // O(1) is_ancestor check via pre/post numbering
-        for i in 0..idx {
-            if (index.tag_types[i] == TagType::Open || index.tag_types[i] == TagType::SelfClose)
-                && !index.is_ancestor(i, idx)
-            {
-                result.push(XPathNode::Element(i));
-            }
-        }
-    } else {
-        // Fallback: build ancestor set via parent chain
-        let mut ancestors = std::collections::HashSet::new();
-        let mut current = index.parents[idx];
-        while current != u32::MAX {
-            ancestors.insert(current);
-            current = index.parents[current as usize];
-        }
-        for i in 0..idx {
-            if (index.tag_types[i] == TagType::Open || index.tag_types[i] == TagType::SelfClose)
-                && !ancestors.contains(&(i as u32))
-            {
-                result.push(XPathNode::Element(i));
-            }
+    ancestors.reverse();
+    let mut ancestors = ancestors.into_iter().peekable();
+    let mut tags = Vec::new();
+    for j in 0..end_tag {
+        if ancestors.peek() == Some(&j) {
+            ancestors.next();
+        } else if is_node_tag(index.tag_types[j]) {
+            tags.push(j);
         }
     }
-
-    result
+    let texts: Vec<usize> = (0..index.text_ranges.partition_point(|r| r.start < before))
+        .filter(|&t| index.text_ranges[t].parent_tag != u32::MAX)
+        .collect();
+    merge_doc_order(index, &tags, &texts)
 }
 
 fn eval_attribute_axis(

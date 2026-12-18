@@ -500,3 +500,64 @@ fn namespace_declarations_are_not_attributes_in_predicates() {
         assert_eq!(one(xml, xpath), "0", "{xpath}");
     }
 }
+
+// --- following, preceding and the sibling axes list text, comments and elements, from an
+// element, a text node or an attribute, in the same order with or without the indices (XPath 1.0
+// section 2.2: the attribute's element is its parent, so its children follow the attribute).
+
+const AXES: &str = r#"<r>t1<a n="1">ta<b n="2"/>tb</a><!--c-->t2<d n="3"/>t3</r>"#;
+
+#[test]
+fn following_and_preceding_list_every_node_kind() {
+    let ta = "//text()[. = 'ta']";
+    let tb = "//text()[. = 'tb']";
+    let cases: &[(&str, &[&str])] = &[
+        ("//b/following::node()", &["tb", "c", "t2", "", "t3"]),
+        ("//b/following::text()", &["tb", "t2", "t3"]),
+        ("//a/following::text()", &["t2", "t3"]),
+        ("//a/following::comment()", &["c"]),
+        ("//d/following::node()", &["t3"]),
+        ("/r/following::node()", &[]),
+        ("//d/preceding::node()", &["t1", "tatb", "ta", "", "tb", "c", "t2"]),
+        ("//d/preceding::text()[1]", &["t2"]),
+        ("//d/preceding::node()[2]", &["c"]),
+        ("//d/preceding::*/@n", &["1", "2"]),
+        ("//a/@n/following::node()", &["ta", "", "tb", "c", "t2", "", "t3"]),
+        ("//a/@n/preceding::node()", &["t1"]),
+        ("//comment()/following::node()", &["t2", "", "t3"]),
+        ("//comment()/preceding::node()[1]", &["tb"]),
+    ];
+    for (xpath, expected) in cases {
+        assert_eq!(every_way(AXES, xpath), *expected, "{xpath}");
+    }
+    let from_text: &[(String, &[&str])] = &[
+        (format!("{ta}/following::node()"), &["", "tb", "c", "t2", "", "t3"]),
+        (format!("{ta}/following::*/@n"), &["2", "3"]),
+        (format!("{tb}/preceding::node()"), &["t1", "ta", ""]),
+        (format!("{tb}/preceding::node()[1]"), &[""]),
+    ];
+    for (xpath, expected) in from_text {
+        assert_eq!(every_way(AXES, xpath), *expected, "{xpath}");
+    }
+}
+
+#[test]
+fn sibling_axes_list_every_node_kind() {
+    let cases: &[(&str, &[&str])] = &[
+        ("//a/following-sibling::node()", &["c", "t2", "", "t3"]),
+        ("//a/following-sibling::text()", &["t2", "t3"]),
+        ("//d/preceding-sibling::node()", &["t1", "tatb", "c", "t2"]),
+        ("//d/preceding-sibling::node()[1]", &["t2"]),
+        ("//d/preceding-sibling::*[1]/@n", &["1"]),
+        ("//text()[. = 'ta']/following-sibling::node()", &["", "tb"]),
+        ("//text()[. = 'tb']/preceding-sibling::node()", &["ta", ""]),
+        ("//text()[. = 't2']/preceding-sibling::*[1]/@n", &["1"]),
+        ("//text()[. = 't2']/following-sibling::node()[1]", &[""]),
+        ("//@n/following-sibling::node()", &[]),
+        ("//@n/preceding-sibling::node()", &[]),
+        ("/r/following-sibling::node()", &[]),
+    ];
+    for (xpath, expected) in cases {
+        assert_eq!(every_way(AXES, xpath), *expected, "{xpath}");
+    }
+}

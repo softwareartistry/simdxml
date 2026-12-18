@@ -321,16 +321,6 @@ impl<'a> XmlIndex<'a> {
         !self.child_offsets.is_empty()
     }
 
-    /// O(1) ancestor check using pre/post numbering.
-    /// Returns true if `ancestor_idx` is an ancestor of `descendant_idx`.
-    #[inline]
-    pub(crate) fn is_ancestor(&self, ancestor_idx: usize, descendant_idx: usize) -> bool {
-        if self.post_order.is_empty() { return false; }
-        // pre(A) < pre(B) AND post(A) > post(B)
-        ancestor_idx < descendant_idx
-            && self.post_order[ancestor_idx] > self.post_order[descendant_idx]
-    }
-
     /// Build inverted name index for repeated query workloads.
     /// Call this once before evaluating many XPath expressions on the same document.
     pub fn build_name_index(&mut self) {
