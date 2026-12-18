@@ -46,12 +46,11 @@ impl CompiledXPath {
     /// (`count(//entry) > 1`), which [`eval_value`](Self::eval_value) evaluates.
     pub fn compile(xpath: &str) -> Result<Self> {
         // Paths as parse_xpath reads them, as before; the full grammar for what it does not take.
-        // When neither takes it, the path parser's error says where it stopped, unless the full
-        // grammar found an unknown function (`foo(//a) > 1`).
-        let expr = parse_xpath(xpath).or_else(|path_error| {
-            parser::parse_xpath_predicate_expr(xpath).map_err(|error| {
-                if error.to_string().contains("Unknown function") { error } else { path_error }
-            })
+        // When neither takes it, the error is the one of the grammar that read further (an
+        // unknown function has been read whole: `foo(//a) > 1`).
+        let expr = parser::parse_path_grammar(xpath).or_else(|path| {
+            parser::parse_full_grammar(xpath)
+                .map_err(|full| if full.read >= path.read { full.error } else { path.error })
         })?;
         Ok(Self { expr })
     }

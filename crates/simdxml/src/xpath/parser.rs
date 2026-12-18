@@ -28,26 +28,89 @@ use crate::error::{Result, SimdXmlError};
 
 /// Parse a standalone predicate expression (for arithmetic, string, boolean evaluation).
 pub fn parse_xpath_predicate_expr(input: &str) -> Result<XPathExpr> {
-    let input = input.trim();
-    match predicate_expr(input) {
-        Ok(("", expr)) => check_functions(&expr).map(|()| expr),
-        Ok((rest, _)) => Err(SimdXmlError::XPathParseError(format!(
-            "Unexpected trailing input: '{rest}'"
-        ))),
-        Err(e) => Err(SimdXmlError::XPathParseError(format!("{e}"))),
-    }
+    parse_whole(input, predicate_expr).map_err(|failure| failure.error)
 }
 
 /// Parse an XPath 1.0 expression string.
 pub fn parse_xpath(input: &str) -> Result<XPathExpr> {
+    parse_whole(input, xpath_expr).map_err(|failure| failure.error)
+}
+
+/// Why a parse failed, and how far into the (trimmed) input it read first.
+pub(crate) struct ParseFailure {
+    pub(crate) read: usize,
+    pub(crate) error: SimdXmlError,
+}
+
+/// [`parse_xpath`], saying how far it read when it fails.
+pub(crate) fn parse_path_grammar(input: &str) -> std::result::Result<XPathExpr, ParseFailure> {
+    parse_whole(input, xpath_expr)
+}
+
+/// [`parse_xpath_predicate_expr`], saying how far it read when it fails.
+pub(crate) fn parse_full_grammar(input: &str) -> std::result::Result<XPathExpr, ParseFailure> {
+    parse_whole(input, predicate_expr)
+}
+
+/// `parser` over all of `input`, with an error that says what it could not read: the input left
+/// over, or the end coming too soon. A call to a function XPath does not define has read it all.
+fn parse_whole(
+    input: &str,
+    parser: fn(&str) -> IResult<&str, XPathExpr>,
+) -> std::result::Result<XPathExpr, ParseFailure> {
     let input = input.trim();
-    match xpath_expr(input) {
-        Ok(("", expr)) => check_functions(&expr).map(|()| expr),
-        Ok((rest, _)) => Err(SimdXmlError::XPathParseError(format!(
-            "Unexpected trailing input: '{rest}'"
-        ))),
-        Err(e) => Err(SimdXmlError::XPathParseError(format!("{e}"))),
+    let failure = |rest: &str, message: String| ParseFailure {
+        read: input.len() - rest.len(),
+        error: SimdXmlError::XPathParseError(message),
+    };
+    if input.is_empty() {
+        return Err(failure("", "the XPath is empty".into()));
     }
+    let unbalanced = |error: ParseFailure| match unbalanced(input) {
+        // The same whichever grammar reads it: as if read whole.
+        Some(message) => ParseFailure { read: input.len(), error: SimdXmlError::XPathParseError(message) },
+        None => error,
+    };
+    match parser(input) {
+        Ok(("", expr)) => check_functions(&expr)
+            .map(|()| expr)
+            .map_err(|error| ParseFailure { read: input.len(), error }),
+        Ok((rest, _)) => Err(unbalanced(failure(rest, format!("Unexpected trailing input: '{rest}'")))),
+        Err(nom::Err::Error(e) | nom::Err::Failure(e)) if e.input.trim().is_empty() => {
+            Err(unbalanced(failure("", "the XPath ends before it is complete".into())))
+        }
+        Err(nom::Err::Error(e) | nom::Err::Failure(e)) => {
+            Err(unbalanced(failure(e.input, format!("Unexpected input: '{}'", e.input))))
+        }
+        Err(nom::Err::Incomplete(_)) => {
+            Err(unbalanced(failure("", "the XPath ends before it is complete".into())))
+        }
+    }
+}
+
+/// The first bracket or quote of `input` left open or closed without opening, as an error message:
+/// the most common reason an XPath cannot be read, which nom, backtracking, reports far from it.
+fn unbalanced(input: &str) -> Option<String> {
+    let mut open: Vec<(usize, char)> = Vec::new();
+    let mut chars = input.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\'' | '"' => {
+                if !chars.by_ref().any(|(_, d)| d == c) {
+                    return Some(format!("the {c} at character {} is not closed", at + 1));
+                }
+            }
+            '(' | '[' => open.push((at, c)),
+            ')' | ']' => {
+                let opener = if c == ')' { '(' } else { '[' };
+                if !matches!(open.pop(), Some((_, o)) if o == opener) {
+                    return Some(format!("the {c} at character {} closes nothing", at + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    open.pop().map(|(at, c)| format!("the {c} at character {} is not closed", at + 1))
 }
 
 /// The XPath 1.0 core function library (section 4): the only function names an expression may call.

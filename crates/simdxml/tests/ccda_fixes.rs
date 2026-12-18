@@ -665,7 +665,13 @@ fn compile_errors_name_what_is_wrong() {
     let error = |xpath: &str| simdxml::CompiledXPath::compile(xpath).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(error("foo(//a) > 1").contains("Unknown function: foo()"));
     assert!(error("frobnicate(//a)").contains("Unknown function: frobnicate()"));
-    assert!(error("count(//a) >").contains("trailing input: ' >'"));
+    assert!(error("count(//a) >").contains("ends before it is complete"));
+    assert!(error("count(//entry").contains("the ( at character 6 is not closed"));
+    assert!(error("//a[@x='1'").contains("the [ at character 4 is not closed"));
+    assert!(error("//a[@x='1]").contains("the ' at character 8 is not closed"));
+    assert!(error("//a]").contains("the ] at character 4 closes nothing"));
+    assert!(error("//a b").contains("trailing input: 'b'"));
+    assert!(error("  ").contains("the XPath is empty"));
 }
 
 /// A name starts with a letter or an underscore (XML 1.0 NameStartChar, as XPath reads names): a
