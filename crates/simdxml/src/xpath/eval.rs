@@ -1483,7 +1483,8 @@ fn eval_function(
                     // XPath 1.0 section 4.4: each node's string-value converted by number(), so a
                     // value that is not a number makes the sum NaN (it was skipped as 0).
                     .map(|n| XPathValue::String(node_string_value(index, *n)).as_number())
-                    .sum();
+                    // From +0, as XPath adds: f64's Sum starts at -0, so an empty sum was -0.
+                    .fold(0.0, |total, n| total + n);
                 Ok(XPathValue::Number(total))
             } else {
                 Ok(XPathValue::Number(0.0))

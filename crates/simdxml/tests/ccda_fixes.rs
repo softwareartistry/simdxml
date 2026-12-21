@@ -708,3 +708,19 @@ fn number_literals_have_one_decimal_point() {
     assert_eq!(value("1e5"), "100000");
     assert_eq!(value("1 + 1e1"), "11");
 }
+
+/// The sum of no nodes is 0, as XPath adds from 0 (libxml2 and pugixml give 0): not -0, which
+/// prints as `-0` where a caller shows the number's sign.
+#[test]
+fn empty_sums_are_zero() {
+    let index = simdxml::parse(b"<r><a>-0</a><b>2</b></r>").unwrap();
+    let value = |xpath: &str| match simdxml::CompiledXPath::compile(xpath).unwrap().eval_value(&index).unwrap() {
+        simdxml::xpath::XPathResult::Number(n) => n,
+        other => panic!("{xpath}: {other:?}"),
+    };
+    for xpath in ["sum(//none)", "sum(/r/a)", "sum(//none) + 0"] {
+        let n = value(xpath);
+        assert!(n == 0.0 && n.is_sign_positive(), "{xpath}: {n:?}");
+    }
+    assert_eq!(value("sum(//b)"), 2.0);
+}
